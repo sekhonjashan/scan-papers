@@ -52,6 +52,20 @@
   dialog img { display: block; width: 100%; max-height: 56vh; object-fit: contain; background: #fff; border: 1px solid #cfc9bb; margin-bottom: 14px; }
   dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   #remove { color: #a3261b; }
+  #adjust { margin-bottom: 12px; }
+  #edges { max-height: 98dvh; }
+  #edges h2 { margin: 0 0 4px; font-size: 21px; }
+  #edges #stage { position: relative; display: block; width: fit-content; margin: 0 auto; padding: 18px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #edges img { width: auto; max-width: 100%; max-height: 58dvh; margin: 0; border: 0; pointer-events: none; }
+  #lines { position: absolute; left: 18px; top: 18px; width: calc(100% - 36px); height: calc(100% - 36px); overflow: visible; }
+  #shade { fill: #1c273399; }
+  #sheet { fill: none; stroke: #e0a83a; stroke-width: 3px; vector-effect: non-scaling-stroke; }
+  #knobs circle { fill: #ffffffcc; stroke: #1d4f91; stroke-width: 4px; vector-effect: non-scaling-stroke; }
+  #zoom { position: absolute; top: 0; width: 130px; height: 130px; border: 3px solid #1d4f91; border-radius: 50%; background-color: #fff; background-repeat: no-repeat; pointer-events: none; }
+  #zoom::before, #zoom::after { content: ''; position: absolute; background: #e0a83a; }
+  #zoom::before { left: 50%; top: 30%; width: 2px; height: 40%; }
+  #zoom::after { top: 50%; left: 30%; height: 2px; width: 40%; }
+  #use { min-height: 68px; margin-bottom: 10px; background: #17683f; }
   #where { max-height: 90dvh; }
   #where h2 { margin: 6px 0 14px; font-size: 26px; }
   #where p { margin: 22px 0 12px; font-size: 18px; color: #56616d; }
@@ -86,12 +100,26 @@
 <footer><span id="who" hidden><span id="address"></span> <button id="other">Use another Gmail</button><br></span><a href="privacy.html">Privacy</a></footer>
 <dialog id="view" aria-label="One page">
   <img id="large" alt="The page you tapped">
+  <button class="button plain" id="adjust">Adjust edges</button>
   <div>
     <button class="button plain" id="turn">Turn</button>
     <button class="button plain" id="whole">Whole photo</button>
     <button class="button plain" id="remove">Remove</button>
     <button class="button plain" id="done">Done</button>
   </div>
+</dialog>
+<dialog id="edges" aria-labelledby="drag">
+  <h2 id="drag">Drag the dots to the paper’s edges</h2>
+  <div id="stage">
+    <img id="photo" alt="Your photo">
+    <svg id="lines" aria-hidden="true">
+      <path id="shade" fill-rule="evenodd"/><polygon id="sheet"/>
+      <g id="knobs"><circle/><circle/><circle/><circle/><circle/><circle/><circle/><circle/></g>
+    </svg>
+    <span id="zoom" hidden></span>
+  </div>
+  <button class="button" id="use">Use these edges</button>
+  <button class="button plain" id="back">Cancel</button>
 </dialog>
 <dialog id="where" aria-labelledby="ask">
   <h2 id="ask">Where should it go?</h2>
@@ -100,7 +128,7 @@
   <div id="drafts"></div>
   <button class="button plain" id="cancel">Not now</button>
 </dialog>
-<script src="scan.js?v=3"></script>
-<script src="app.js?v=5"></script>
+<script src="scan.js?v=4"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

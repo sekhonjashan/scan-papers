@@ -3,7 +3,7 @@ const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
 const $ = id => document.getElementById(id)
 const count = n => n === 1 ? '1 page' : n + ' pages'
-let pages = []   // { id, photo, view, size, whole, turns, colour }, kept on this phone until Gmail has the draft.
+let pages = []   // { id, photo, view, size, whole, turns, colour, corners }, kept on this phone until Gmail has the draft.
 let open = null  // The page being looked at.
 let token = ''   // Google's one-hour key. Never stored.
 let until = 0    // When that key runs out.
@@ -46,19 +46,20 @@ async function jpegOf(canvas, quality) {
   return blob.arrayBuffer()
 }
 // The cleaned page, and how much room it takes in the PDF.
-async function clean(photo, whole, turns, colour) {
+async function clean(photo, whole, turns, colour, known) {
   const { canvas, pen } = await canvasOf(photo, 3000), { width: w, height: h } = canvas, { data } = pen.getImageData(0, 0, w, h)
   if (w < 50 || h < 50) throw Error('too small')
   const p = new Uint8Array(w * h)
   for (let i = 0; i < p.length; i++) p[i] = (data[i * 4] * 299 + data[i * 4 + 1] * 587 + data[i * 4 + 2] * 114 + 500) / 1000
   const layer = n => ({ w, h, p: p.map((_, i) => data[i * 4 + n]) })
-  const [red, green = red, blue = red] = cleanPage({ w, h, p }, whole, turns, colour ? [layer(0), layer(1), layer(2)] : undefined), page = red
+  const layers = [layer(0), layer(1), layer(2)], corners = whole ? null : known || findPaper(layers) // Colour helps to find the edges.
+  const [red, green = red, blue = red] = cleanPage(colour ? layers : [{ w, h, p }], corners, turns), page = red
   canvas.width = page.w; canvas.height = page.h
   const out = pen.createImageData(page.w, page.h)
   for (let i = 0; i < page.p.length; i++) { out.data[i * 4] = red.p[i]; out.data[i * 4 + 1] = green.p[i]; out.data[i * 4 + 2] = blue.p[i]; out.data[i * 4 + 3] = 255 }
   pen.putImageData(out, 0, 0)
   const view = await jpegOf(canvas, .92)
-  return { view, size: (await drawForPDF({ view }, ...LEVELS[0])).jpeg.length }
+  return { view, corners, size: (await drawForPDF({ view }, ...LEVELS[0])).jpeg.length }
 }
 async function drawForPDF(page, longSide, quality) {
   const { canvas } = await canvasOf(page.view, longSide), { width: w, height: h } = canvas
@@ -107,15 +108,15 @@ $('file').onchange = async () => {
   } catch { show('bad', 'Please take it again', 'That photo could not be read.') }
   finally { $('file').value = '' }
 }
-async function redo(whole, turns) {
-  const buttons = [...$('view').querySelectorAll('button')]
+async function redo(whole, turns, corners) {
+  const buttons = [...document.querySelectorAll('dialog button')]
   buttons.forEach(b => b.disabled = true)
   try {
-    const next = { ...open, whole, turns, ...await clean(open.photo, whole, turns, open.colour) }
+    const next = { ...open, whole, turns, ...await clean(open.photo, whole, turns, open.colour, corners) }
     await change(s => s.put(next))
     Object.assign(open, next)
     render(); look(); ready()
-  } catch { $('view').close(); show('bad', 'That did not work', 'Your page is unchanged.') }
+  } catch { $('edges').close(); $('view').close(); show('bad', 'That did not work', 'Your page is unchanged.') }
   finally { buttons.forEach(b => b.disabled = false) }
 }
 async function recolour() {
@@ -126,7 +127,7 @@ async function recolour() {
       if (page.colour === colour) continue
       show('busy', colour ? 'Changing to colour…' : 'Changing to black and white…', `Page ${i + 1} of ${pages.length}`)
       await paint()
-      const next = { ...page, colour, ...await clean(page.photo, page.whole, page.turns, colour) }
+      const next = { ...page, colour, ...await clean(page.photo, page.whole, page.turns, colour, page.corners) }
       await change(s => s.put(next))
       Object.assign(page, next)
     }
@@ -138,8 +139,65 @@ $('grey').onchange = $('colour').onchange = recolour
 $('subject').oninput = () => localStorage.setItem('subject', $('subject').value) // Google's sign-in leaves this page.
 $('subject').onkeydown = e => { if (e.key === 'Enter') $('subject').blur() }
 const today = () => { const d = new Date(); return `Scan ${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getFullYear()}` }
-$('turn').onclick = () => redo(open.whole, (open.turns + 1) % 4)
+$('turn').onclick = () => redo(open.whole, (open.turns + 1) % 4, open.corners)
 $('whole').onclick = () => redo(!open.whole, open.turns)
+
+// ---- Setting the edges by hand ----
+let box = null // { w, h, c: the four corners in the photo, held }
+$('adjust').onclick = async () => {
+  const image = $('photo'), url = URL.createObjectURL(new Blob([open.photo]))
+  image.src = url
+  try { await image.decode() } catch { URL.revokeObjectURL(url); return }
+  const w = image.naturalWidth, h = image.naturalHeight, inside = ([x, y]) => [Math.max(0, Math.min(w, x)), Math.max(0, Math.min(h, y))]
+  box = { w, h, c: open.corners ? open.corners.map(inside) : [[0, 0], [w, 0], [w, h], [0, h]] }
+  $('lines').setAttribute('viewBox', `0 0 ${w} ${h}`)
+  $('zoom').style.backgroundImage = `url(${url})`
+  $('edges').showModal()
+  drawEdges()
+}
+$('edges').onclose = () => { URL.revokeObjectURL($('photo').src); $('photo').removeAttribute('src'); $('zoom').style.backgroundImage = '' }
+// The eight places to hold: four corners, then the middle of the top, right, bottom and left.
+const holds = c => [...c, ...c.map(([x, y], i) => [(x + c[(i + 1) % 4][0]) / 2, (y + c[(i + 1) % 4][1]) / 2])]
+function drawEdges() {
+  const { c, w, h } = box, dot = w / $('photo').clientWidth, text = c.map(p => p.join()).join(' ') // One dot of the screen, in the photo.
+  $('sheet').setAttribute('points', text)
+  $('shade').setAttribute('d', `M0 0H${w}V${h}H0ZM${text.replace(/ /g, 'L')}Z`)
+  holds(c).forEach(([x, y], i) => {
+    const knob = $('knobs').children[i]
+    knob.setAttribute('cx', x); knob.setAttribute('cy', y); knob.setAttribute('r', dot * (i < 4 ? 15 : 10))
+  })
+}
+$('stage').onpointerdown = e => {
+  const area = $('photo').getBoundingClientRect(), dot = box.w / area.width, x = (e.clientX - area.left) * dot, y = (e.clientY - area.top) * dot
+  const far = holds(box.c).map(([u, v]) => Math.hypot(u - x, v - y) / dot), held = far.indexOf(Math.min(...far))
+  if (far[held] > 60) return
+  e.preventDefault()
+  $('stage').setPointerCapture(e.pointerId)
+  box.held = { held, x, y, dot, area, from: box.c }
+}
+$('stage').onpointermove = e => {
+  if (!box?.held) return
+  const { held, x, y, dot, area, from } = box.held, { w, h } = box
+  let dx = (e.clientX - area.left) * dot - x, dy = (e.clientY - area.top) * dot - y
+  const move = held < 4 ? [held] : [held - 4, (held - 3) % 4]
+  for (const i of move) { dx = Math.max(-from[i][0], Math.min(w - from[i][0], dx)); dy = Math.max(-from[i][1], Math.min(h - from[i][1], dy)) }
+  const next = from.map(([u, v], i) => move.includes(i) ? [u + dx, v + dy] : [u, v])
+  // The shape must stay a sheet: every corner turns the same way, and no side gets tiny.
+  const good = next.every(([u, v], i) => {
+    const [m, n] = next[(i + 1) % 4], [p, q] = next[(i + 2) % 4]
+    return Math.hypot(m - u, n - v) > w / 10 && (m - u) * (q - n) - (n - v) * (p - m) > w * h / 200
+  })
+  if (good) { box.c = next; drawEdges() }
+  // A closer look, away from the finger that hides it.
+  const [u, v] = holds(box.c)[held], zoom = $('zoom'), size = 130, more = 2.5 / dot
+  zoom.hidden = false
+  zoom.style.left = u < w / 2 ? 'auto' : '0'; zoom.style.right = u < w / 2 ? '0' : 'auto'
+  zoom.style.backgroundSize = `${w * more}px ${h * more}px`
+  zoom.style.backgroundPosition = `${size / 2 - u * more}px ${size / 2 - v * more}px`
+}
+$('stage').onpointerup = $('stage').onpointercancel = () => { if (box) box.held = null; $('zoom').hidden = true }
+$('use').onclick = async () => { const { c } = box; await redo(false, open.turns, c); $('edges').close() }
+$('back').onclick = () => $('edges').close()
 $('done').onclick = () => $('view').close()
 $('remove').onclick = async () => {
   if (!confirm('Remove this page?')) return
