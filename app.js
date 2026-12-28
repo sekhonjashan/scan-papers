@@ -80,7 +80,7 @@ function render() {
   }))
   $('camera').classList.toggle('first', !pages.length)
   $('label').textContent = pages.length ? 'Take next photo' : 'Take photo'
-  $('draft').hidden = $('name').hidden = !pages.length
+  $('draft').hidden = $('name').hidden = $('clear').hidden = !pages.length
   const address = localStorage.getItem('gmail')
   $('who').hidden = !address; $('address').textContent = address || ''
 }
@@ -146,6 +146,13 @@ $('remove').onclick = async () => {
   try { await change(s => s.delete(open.id)); pages = pages.filter(p => p !== open); render(); ready() }
   catch { show('bad', 'That did not work', 'The page is still here.') }
   $('view').close()
+}
+
+$('clear').onclick = async () => {
+  if (!confirm(`Remove ${count(pages.length)} and start again?`)) return
+  try { await change(s => s.clear()); pages = [] } catch { show('bad', 'That did not work', 'Your pages are still here.'); return }
+  localStorage.removeItem('subject'); $('subject').value = ''
+  render(); ready()
 }
 
 // ---- Gmail ----
@@ -254,7 +261,7 @@ $('other').onclick = () => { localStorage.removeItem('gmail'); token = ''; rende
   $(localStorage.getItem('colour') ? 'colour' : 'grey').checked = true
   $('subject').value = localStorage.getItem('subject') || ''; $('subject').placeholder = today()
   render(); ready()
-  if (!returned) return
+  if (!returned) { if (pages.length) show('', count(pages.length) + ' from last time', 'Not in Gmail yet. Put them in Gmail, or press Start again.'); return }
   if (!wanted || back.get('state') !== wanted) show('bad', 'Please sign in again', 'Press the green button. Your pages are safe.')
   else if (back.get('error')) show('bad', 'Sign-in not finished', 'Press the green button to try again. Your pages are safe.')
   else if (!(back.get('scope') || '').split(' ').includes(SCOPE)) show('bad', 'Gmail was not allowed', 'Press the green button again and tick the Gmail box.')
