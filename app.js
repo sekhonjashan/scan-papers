@@ -1,4 +1,4 @@
-const VERSION = 7 // Raise it with every change, here and in both ?v= numbers in scan.html.
+const VERSION = 8 // Raise it with every change, here and in all ?v= numbers in scan.html.
 const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com'
 const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
@@ -81,12 +81,13 @@ function render() {
     return button
   }))
   $('camera').classList.toggle('first', !pages.length)
+  $('dock').classList.toggle('glass', !!pages.length)
   $('label').textContent = pages.length ? 'Take next photo' : 'Take photo'
   $('draft').hidden = $('name').hidden = !pages.length
   const address = localStorage.getItem('gmail')
   $('who').hidden = !address; $('address').textContent = address || ''
 }
-function look() { $('large').src = urls[pages.indexOf(open)]; $('whole').textContent = open.whole ? 'Cut out paper' : 'Whole photo' }
+function look() { $('large').src = urls[pages.indexOf(open)]; $('how').textContent = open.whole ? 'Cut out paper' : 'Whole photo' }
 const room = bytes => bytes < 1e6 ? Math.max(1, Math.round(bytes / 1e3)) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB'
 const total = () => 'About ' + room(Math.min(TARGET, pages.reduce((sum, p) => sum + p.size, 0))) // Bigger sets are squeezed to fit.
 const ready = () => pages.length ? show('', count(pages.length) + ' ready', `${total()}. Tap a page to check it. Take the next one, or put them in Gmail.`) : show('', 'Photograph each page', 'Then put them all in one Gmail draft.')
@@ -105,7 +106,8 @@ $('file').onchange = async () => {
     catch { show('bad', 'Page not saved', 'This phone has no room for it. Put your pages in Gmail first, or free some space.'); return }
     pages.push(page)
     render()
-    show('good', `Page ${pages.length} is ready ✓`, `${total()} so far. Take the next one, or put them in Gmail.`)
+    $('pages').lastChild.classList.add('fresh')
+    show('good', `Page ${pages.length} is ready`, `${total()} so far. Take the next one, or put them in Gmail.`)
   } catch { show('bad', 'Please take it again', 'That photo could not be read.') }
   finally { $('file').value = '' }
 }
@@ -156,7 +158,10 @@ $('adjust').onclick = async () => {
   $('edges').showModal()
   drawEdges()
 }
-$('edges').onclose = () => { URL.revokeObjectURL($('photo').src); $('photo').removeAttribute('src'); $('zoom').style.backgroundImage = '' }
+$('edges').onclose = () => setTimeout(() => { // Once the sheet has slid away.
+  if ($('edges').open) return
+  URL.revokeObjectURL($('photo').src); $('photo').removeAttribute('src'); $('zoom').style.backgroundImage = ''
+}, 500)
 // The eight places to hold: four corners, then the middle of the top, right, bottom and left.
 const holds = c => [...c, ...c.map(([x, y], i) => [(x + c[(i + 1) % 4][0]) / 2, (y + c[(i + 1) % 4][1]) / 2])]
 function drawEdges() {
@@ -232,9 +237,9 @@ async function gmail(path, options = {}) {
 }
 function refused(problem) {
   token = '' // A refused key can look just like no internet here, so the next press always signs in afresh.
-  show('bad', 'Not in Gmail yet', (problem.status === 401 ? 'Google asks you to sign in again. Press the green button.'
-    : problem.status === 404 ? 'That email is no longer in Drafts. Press the green button and choose again.'
-    : problem.status ? `Gmail said no (${problem.status}). Please try again later.` : 'Check the internet, then press the green button again.') + ' Your pages are safe.')
+  show('bad', 'Not in Gmail yet', (problem.status === 401 ? 'Google asks you to sign in again. Press Put in Gmail draft.'
+    : problem.status === 404 ? 'That email is no longer in Drafts. Press Put in Gmail draft and choose again.'
+    : problem.status ? `Gmail said no (${problem.status}). Please try again later.` : 'Check the internet, then press Put in Gmail draft again.') + ' Your pages are safe.')
 }
 const DRAFTS = 'gmail/v1/users/me/drafts'
 const header = (draft, name) => (draft.message.payload.headers || []).filter(h => h.name.toLowerCase() === name).map(h => h.value).join(', ')
@@ -289,7 +294,7 @@ async function makeDraft(id) {
     if (id) same = await addTo(id, name, pdf)
     else if (!(await gmail(`upload/${DRAFTS}?uploadType=media`, { method: 'POST', headers: { 'Content-Type': 'message/rfc822' }, body: new Blob(draftMessage(name, pdf)) })).id) throw Error('no draft')
   } catch (problem) {
-    if (problem.message === 'too big') show('bad', 'Too big for that email', 'It already has large attachments. Press the green button and choose New email. Your pages are safe.')
+    if (problem.message === 'too big') show('bad', 'Too big for that email', 'It already has large attachments. Press Put in Gmail draft and choose New email. Your pages are safe.')
     else refused(problem)
     return
   }
@@ -297,8 +302,8 @@ async function makeDraft(id) {
   try { await change(s => s.clear()); pages = [] } catch {} // If this fails the pages simply stay.
   localStorage.removeItem('subject'); $('subject').value = ''
   render()
-  if (id) show('good', 'Added to your email ✓', `${count(sent)}, ${room(pdf.length)}. On your computer, open it again from Drafts` + (same ? '.' : ' and read it through before you send it.'))
-  else show('good', 'Your draft is ready ✓', `${count(sent)}, ${room(pdf.length)}. On your computer, open Gmail, then Drafts.`)
+  if (id) show('good', 'Added to your email', `${count(sent)}, ${room(pdf.length)}. On your computer, open it again from Drafts` + (same ? '.' : ' and read it through before you send it.'))
+  else show('good', 'Your draft is ready', `${count(sent)}, ${room(pdf.length)}. On your computer, open Gmail, then Drafts.`)
   try {
     const { emailAddress } = await gmail('gmail/v1/users/me/profile')
     localStorage.setItem('gmail', emailAddress)
@@ -309,6 +314,18 @@ $('draft').onclick = () => token && Date.now() < until ? choose() : signIn()
 $('new').onclick = () => { $('where').close(); makeDraft() }
 $('cancel').onclick = () => $('where').close()
 $('other').onclick = () => { localStorage.removeItem('gmail'); token = ''; render(); ready() }
+
+// ---- Every button answers the finger ----
+document.addEventListener('pointerdown', e => {
+  const button = e.target.closest('button, .button, fieldset label')
+  if (!button) return
+  const area = button.getBoundingClientRect()
+  button.style.setProperty('--x', e.clientX - area.left + 'px'); button.style.setProperty('--y', e.clientY - area.top + 'px')
+  button.classList.remove('tap'); button.getBoundingClientRect() // Starts the movement again on a quick second tap.
+  button.classList.add('tap')
+  clearTimeout(button.rest); button.rest = setTimeout(() => button.classList.remove('tap'), 750)
+})
+document.addEventListener('touchstart', () => {}, { passive: true }) // Without this, iPhones do not show a button being pressed.
 
 // ---- Start, or come back from Google ----
 $('version').textContent = 'Version ' + VERSION
@@ -322,8 +339,8 @@ $('version').textContent = 'Version ' + VERSION
   $('subject').value = localStorage.getItem('subject') || ''; $('subject').placeholder = today()
   render(); ready()
   if (!returned) { if (pages.length) show('', count(pages.length) + ' from last time', 'Not in Gmail yet. Put them in Gmail, or press New.'); return }
-  if (!wanted || back.get('state') !== wanted) show('bad', 'Please sign in again', 'Press the green button. Your pages are safe.')
-  else if (back.get('error')) show('bad', 'Sign-in not finished', 'Press the green button to try again. Your pages are safe.')
-  else if (!(back.get('scope') || '').split(' ').includes(SCOPE)) show('bad', 'Gmail was not allowed', 'Press the green button again and tick the Gmail box.')
+  if (!wanted || back.get('state') !== wanted) show('bad', 'Please sign in again', 'Press Put in Gmail draft. Your pages are safe.')
+  else if (back.get('error')) show('bad', 'Sign-in not finished', 'Press Put in Gmail draft to try again. Your pages are safe.')
+  else if (!(back.get('scope') || '').split(' ').includes(SCOPE)) show('bad', 'Gmail was not allowed', 'Press Put in Gmail draft again and tick the Gmail box.')
   else { token = back.get('access_token') || ''; until = Date.now() + (Number(back.get('expires_in')) - 300) * 1000; if (token && pages.length) choose() }
 })()
