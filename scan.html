@@ -49,6 +49,13 @@
   dialog img { display: block; width: 100%; max-height: 56vh; object-fit: contain; background: #fff; border: 1px solid #cfc9bb; margin-bottom: 14px; }
   dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   #remove { color: #a3261b; }
+  #where { max-height: 90dvh; }
+  #where h2 { margin: 6px 0 14px; font-size: 26px; }
+  #where p { margin: 22px 0 12px; font-size: 18px; color: #56616d; }
+  #where div { grid-template-columns: minmax(0, 1fr); margin-bottom: 18px; }
+  #drafts button { min-height: 76px; padding: 12px 16px; border: 2px solid #b9b2a2; border-radius: 16px; background: #fff; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+  #drafts b, #drafts span { display: block; }
+  #drafts span { font-size: 16px; color: #56616d; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -81,7 +88,14 @@
     <button class="button plain" id="done">Done</button>
   </div>
 </dialog>
-<script src="scan.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<dialog id="where" aria-labelledby="ask">
+  <h2 id="ask">Where should it go?</h2>
+  <button class="button" id="new">New email</button>
+  <p>Or add it to an email you started. Close that email on your computer first.</p>
+  <div id="drafts"></div>
+  <button class="button plain" id="cancel">Not now</button>
+</dialog>
+<script src="scan.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

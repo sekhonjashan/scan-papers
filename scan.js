@@ -244,18 +244,41 @@ function heading(text) {
   return words.map(w => `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(w)))}?=`).join('\r\n ')
 }
 
-// A draft with the PDF attached, as pieces of an email.
-function draftMessage(subject, pdf) {
-  subject = new TextDecoder().decode(new TextEncoder().encode(subject)).replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim() // No line breaks in a heading.
-  const name = fileName(subject), attached = /^[ -~]*$/.test(name) ? `filename="${name}"`
+const newEdge = () => 'scan-papers-' + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16)).join('')
+const oneLine = text => new TextDecoder().decode(new TextEncoder().encode(text)).replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim() // No line breaks in a heading.
+
+// The PDF as one part of an email.
+function pdfPart(edge, subject, pdf) {
+  const name = fileName(oneLine(subject)), attached = /^[ -~]*$/.test(name) ? `filename="${name}"`
     : `filename*=UTF-8''${encodeURIComponent(name).replace(/['()*!]/g, c => '%' + c.charCodeAt(0).toString(16))}`
-  const edge = 'scan-papers-' + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16)).join('')
   const lines = []
   for (let i = 0; i < pdf.length; i += 57) lines.push(btoa(String.fromCharCode(...pdf.subarray(i, i + 57))))
-  return [`MIME-Version: 1.0\r\nSubject: ${heading(subject)}\r\nContent-Type: multipart/mixed; boundary=${edge}\r\n\r\n` +
-    `--${edge}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n\r\n--${edge}\r\nContent-Type: application/pdf\r\n` +
-    `Content-Transfer-Encoding: base64\r\nContent-Disposition: attachment; ${attached}\r\n\r\n`,
-    lines.join('\r\n'), `\r\n--${edge}--\r\n`]
+  return `--${edge}\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; ${attached}\r\n\r\n${lines.join('\r\n')}\r\n`
 }
 
-if (typeof module !== 'undefined') module.exports = { cleanPage, findPaper, writePDF, buildPDF, draftMessage, fileName }
+// A draft with the PDF attached, as pieces of an email.
+function draftMessage(subject, pdf) {
+  const edge = newEdge()
+  return [`MIME-Version: 1.0\r\nSubject: ${heading(oneLine(subject))}\r\nContent-Type: multipart/mixed; boundary=${edge}\r\n\r\n` +
+    `--${edge}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n\r\n`, pdfPart(edge, subject, pdf), `--${edge}--\r\n`]
+}
+
+// An email he already started (as Gmail gives it) with the PDF added. What he typed is copied byte for byte, never rewritten.
+function addToMessage(raw, subject, pdf) {
+  const letters = s => Uint8Array.from(s, c => c.charCodeAt(0)) // One letter is one byte here.
+  const text = atob(raw.replace(/-/g, '+').replace(/_/g, '/')), bytes = letters(text)
+  const gap = /\r?\n\r?\n/.exec(text), from = gap ? gap.index + gap[0].length : text.length
+  const fields = text.slice(0, gap ? gap.index : text.length).split(/\r?\n(?![ \t])/).filter(Boolean)
+  const type = fields.find(f => /^content-type:/i.test(f)) || ''
+  const inside = /^content-type:\s*multipart\/mixed/i.test(type) && /boundary\s*=\s*(?:"([^"]+)"|([^\s;]+))/i.exec(type)
+  if (inside) { // It has attachments already: go in after the last one.
+    const edge = inside[1] || inside[2], end = text.lastIndexOf(`\n--${edge}--`) + 1
+    if (end > from) return [bytes.subarray(0, end), pdfPart(edge, subject, pdf), bytes.subarray(end)]
+  }
+  const edge = newEdge(), about = f => /^content-/i.test(f)
+  return [letters(fields.filter(f => !about(f) && !/^mime-version:/i.test(f)).map(f => f + '\r\n').join('') +
+    `MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=${edge}\r\n\r\n--${edge}\r\n` + fields.filter(about).map(f => f + '\r\n').join('') + '\r\n'),
+  bytes.subarray(from), '\r\n' + pdfPart(edge, subject, pdf), `--${edge}--\r\n`]
+}
+
+if (typeof module !== 'undefined') module.exports = { cleanPage, findPaper, writePDF, buildPDF, draftMessage, addToMessage, fileName }

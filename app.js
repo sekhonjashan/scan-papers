@@ -164,35 +164,84 @@ async function gmail(path, options = {}) {
     return await answer.json()
   } finally { clearTimeout(timer) }
 }
-async function makeDraft() {
+function refused(problem) {
+  token = '' // A refused key can look just like no internet here, so the next press always signs in afresh.
+  show('bad', 'Not in Gmail yet', (problem.status === 401 ? 'Google asks you to sign in again. Press the green button.'
+    : problem.status === 404 ? 'That email is no longer in Drafts. Press the green button and choose again.'
+    : problem.status ? `Gmail said no (${problem.status}). Please try again later.` : 'Check the internet, then press the green button again.') + ' Your pages are safe.')
+}
+const DRAFTS = 'gmail/v1/users/me/drafts'
+const header = (draft, name) => (draft.message.payload.headers || []).filter(h => h.name.toLowerCase() === name).map(h => h.value).join(', ')
+
+// Which email? A new one, or one he already started on the computer.
+async function choose() {
+  show('busy', 'Looking in Gmail…', 'Please wait a moment.')
+  let found
+  try {
+    const { drafts = [] } = await gmail(DRAFTS + '?maxResults=8')
+    found = (await Promise.all(drafts.map(d => gmail(`${DRAFTS}/${d.id}?format=metadata`).catch(problem => { if (problem.status !== 404) throw problem })))).filter(Boolean)
+  } catch (problem) { refused(problem); return }
+  if (!found.length) { makeDraft(); return }
+  ready()
+  found.sort((a, b) => b.message.internalDate - a.message.internalDate)
+  $('drafts').replaceChildren(...found.map(draft => {
+    const button = document.createElement('button'), title = document.createElement('b'), more = document.createElement('span'), to = header(draft, 'to')
+    title.textContent = header(draft, 'subject') || 'No subject'
+    more.textContent = (to ? 'To ' + to.replace(/\s*<[^>]*>/g, '').replace(/"/g, '') + ' · ' : '') +
+      new Date(Number(draft.message.internalDate)).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+    button.append(title, more)
+    button.onclick = () => { $('where').close(); makeDraft(draft.id) }
+    return button
+  }))
+  $('where').showModal()
+  $('where').scrollTop = 0
+}
+
+// Everything he wrote: who it goes to, the conversation it belongs to, and the words.
+function written(draft) {
+  const words = part => [/^text\//.test(part.mimeType) && !part.filename ? part.body?.data || '' : '', ...(part.parts || []).map(words)].join('')
+  return JSON.stringify([draft.message.threadId, ...['to', 'cc', 'bcc', 'subject', 'in-reply-to', 'references'].map(n => header(draft, n)), words(draft.message.payload)])
+}
+// Adds the PDF to an email he started. Says whether Gmail still has every word of it.
+async function addTo(id, name, pdf) {
+  const [before, { message }] = await Promise.all([gmail(`${DRAFTS}/${id}?format=full`), gmail(`${DRAFTS}/${id}?format=raw`)])
+  if (message.raw.length * .75 + pdf.length * 1.37 > 25e6) throw Error('too big') // Gmail's limit is for the finished email.
+  const edge = newEdge(), body = [`--${edge}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ id, message: { threadId: message.threadId } })}\r\n--${edge}\r\nContent-Type: message/rfc822\r\n\r\n`,
+    ...addToMessage(message.raw, name, pdf), `\r\n--${edge}--\r\n`]
+  await gmail(`upload/${DRAFTS}/${id}?uploadType=multipart`, { method: 'PUT', headers: { 'Content-Type': `multipart/related; boundary=${edge}` }, body: new Blob(body) })
+  return gmail(`${DRAFTS}/${id}?format=full`).then(after => written(after) === written(before), () => false)
+}
+async function makeDraft(id) {
   show('busy', 'Making the PDF…', 'Please keep this page open.')
   await paint()
-  let pdf
+  let pdf, same = true
   try { pdf = await buildPDF(pages, drawForPDF) }
   catch (problem) { show('bad', 'PDF not made', (problem.message.startsWith('There are') ? problem.message : 'Please try again.') + ' Your pages are safe.'); return }
-  show('busy', 'Putting it in Gmail…', 'Please keep this page open.')
+  show('busy', id ? 'Adding it to your email…' : 'Putting it in Gmail…', 'Please keep this page open.')
+  const name = $('subject').value.trim() || today()
   try {
-    const made = await gmail('upload/gmail/v1/users/me/drafts?uploadType=media',
-      { method: 'POST', headers: { 'Content-Type': 'message/rfc822' }, body: new Blob(draftMessage($('subject').value.trim() || today(), pdf)) })
-    if (!made.id) throw Error('no draft')
+    if (id) same = await addTo(id, name, pdf)
+    else if (!(await gmail(`upload/${DRAFTS}?uploadType=media`, { method: 'POST', headers: { 'Content-Type': 'message/rfc822' }, body: new Blob(draftMessage(name, pdf)) })).id) throw Error('no draft')
   } catch (problem) {
-    token = '' // A refused key can look just like no internet here, so the next press always signs in afresh.
-    show('bad', 'Not in Gmail yet', (problem.status === 401 ? 'Google asks you to sign in again. Press the green button.'
-      : problem.status ? `Gmail said no (${problem.status}). Please try again later.` : 'Check the internet, then press the green button again.') + ' Your pages are safe.')
+    if (problem.message === 'too big') show('bad', 'Too big for that email', 'It already has large attachments. Press the green button and choose New email. Your pages are safe.')
+    else refused(problem)
     return
   }
   const sent = pages.length
   try { await change(s => s.clear()); pages = [] } catch {} // If this fails the pages simply stay.
   localStorage.removeItem('subject'); $('subject').value = ''
   render()
-  show('good', 'Your draft is ready ✓', `${count(sent)}, ${room(pdf.length)}. On your computer, open Gmail, then Drafts.`)
+  if (id) show('good', 'Added to your email ✓', `${count(sent)}, ${room(pdf.length)}. On your computer, open it again from Drafts` + (same ? '.' : ' and read it through before you send it.'))
+  else show('good', 'Your draft is ready ✓', `${count(sent)}, ${room(pdf.length)}. On your computer, open Gmail, then Drafts.`)
   try {
     const { emailAddress } = await gmail('gmail/v1/users/me/profile')
     localStorage.setItem('gmail', emailAddress)
     render()
   } catch {} // Only used to show which Gmail it is.
 }
-$('draft').onclick = () => token && Date.now() < until ? makeDraft() : signIn()
+$('draft').onclick = () => token && Date.now() < until ? choose() : signIn()
+$('new').onclick = () => { $('where').close(); makeDraft() }
+$('cancel').onclick = () => $('where').close()
 $('other').onclick = () => { localStorage.removeItem('gmail'); token = ''; render(); ready() }
 
 // ---- Start, or come back from Google ----
@@ -209,5 +258,5 @@ $('other').onclick = () => { localStorage.removeItem('gmail'); token = ''; rende
   if (!wanted || back.get('state') !== wanted) show('bad', 'Please sign in again', 'Press the green button. Your pages are safe.')
   else if (back.get('error')) show('bad', 'Sign-in not finished', 'Press the green button to try again. Your pages are safe.')
   else if (!(back.get('scope') || '').split(' ').includes(SCOPE)) show('bad', 'Gmail was not allowed', 'Press the green button again and tick the Gmail box.')
-  else { token = back.get('access_token') || ''; until = Date.now() + (Number(back.get('expires_in')) - 300) * 1000; if (token && pages.length) makeDraft() }
+  else { token = back.get('access_token') || ''; until = Date.now() + (Number(back.get('expires_in')) - 300) * 1000; if (token && pages.length) choose() }
 })()
