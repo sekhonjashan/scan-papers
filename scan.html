@@ -1,0 +1,66 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://gmail.googleapis.com; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Scan Papers">
+<style>body{max-width:32em;margin:0 auto;padding:48px 24px;background:#f6f4ef;color:#1c2733;font:21px/1.5 system-ui,sans-serif}h1{font-size:34px;line-height:1.2}button{display:block;width:100%;min-height:72px;border:0;border-radius:16px;background:#1d4f91;color:#fff;font:600 23px system-ui,sans-serif}button:disabled{opacity:.5}#say{margin-top:28px}a{color:#1d4f91}</style>
+<title>Scan Papers test</title></head><body>
+<h1>Scan Papers test</h1>
+<p>This puts one sample page in a new Gmail draft. It does not send anything.</p>
+<button id="go">Sign in with Google</button>
+<p id="say" role="status"></p>
+<p><a href="privacy.html">Privacy policy</a></p>
+<script>
+const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com';
+const SCOPE = 'https://www.googleapis.com/auth/gmail.compose';
+const go = document.getElementById('go'), say = t => document.getElementById('say').textContent = t;
+let token = '';
+
+function signIn() {
+  const state = crypto.randomUUID();
+  sessionStorage.setItem('state', state);
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: CLIENT, redirect_uri: location.origin + location.pathname, response_type: 'token', scope: SCOPE, state });
+}
+
+function samplePDF() {
+  const text = 'BT /F1 28 Tf 72 720 Td (Scan Papers test page) Tj ET';
+  const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>',
+    `<</Length ${text.length}>>\nstream\n${text}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+  let pdf = '%PDF-1.4\n', table = '0000000000 65535 f \n';
+  parts.forEach((p, i) => { table += String(pdf.length).padStart(10, '0') + ' 00000 n \n'; pdf += `${i + 1} 0 obj\n${p}\nendobj\n`; });
+  return pdf + `xref\n0 6\n${table}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${pdf.length}\n%%EOF`;
+}
+
+function message() {
+  const b = 'scan-papers-part';
+  return ['MIME-Version: 1.0', 'Subject: Scan Papers test', `Content-Type: multipart/mixed; boundary=${b}`, '',
+    `--${b}`, 'Content-Type: text/plain; charset=UTF-8', '', '', `--${b}`, 'Content-Type: application/pdf',
+    'Content-Transfer-Encoding: base64', 'Content-Disposition: attachment; filename="Scan Papers test.pdf"', '',
+    btoa(samplePDF()).replace(/.{76}/g, '$&\r\n'), `--${b}--`, ''].join('\r\n');
+}
+
+async function makeDraft() {
+  go.disabled = true; say('Saving the draft…');
+  try {
+    const r = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=media', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'message/rfc822' }, body: message() });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.id) throw Error(`Gmail said no (${r.status}). ${d.error?.message || ''}`);
+    say('It works. Open Gmail on your computer and look in Drafts for "Scan Papers test".');
+    go.textContent = 'Make another draft';
+  } catch (e) { say('It did not work. ' + e.message); }
+  go.disabled = false;
+}
+
+go.onclick = () => token ? makeDraft() : signIn();
+const back = new URLSearchParams(location.hash.slice(1)), want = sessionStorage.getItem('state');
+if (location.hash) {
+  history.replaceState(null, '', location.pathname); // Keep the short-lived key out of the address and history.
+  sessionStorage.removeItem('state');
+  if (back.get('error')) say('Google did not finish the sign-in: ' + back.get('error'));
+  else if (!want || back.get('state') !== want) say('That sign-in did not match this page. Please try again.');
+  else if (!(back.get('scope') || '').split(' ').includes(SCOPE)) say('Gmail was not allowed. Sign in again and tick the Gmail box.');
+  else { token = back.get('access_token') || ''; if (token) { go.textContent = 'Make a test draft'; say('Signed in. Now press the button.'); } }
+}
+</script></body></html>
