@@ -1,3 +1,4 @@
+const VERSION = 7 // Raise it with every change, here and in both ?v= numbers in scan.html.
 const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com'
 const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
@@ -310,6 +311,7 @@ $('cancel').onclick = () => $('where').close()
 $('other').onclick = () => { localStorage.removeItem('gmail'); token = ''; render(); ready() }
 
 // ---- Start, or come back from Google ----
+$('version').textContent = 'Version ' + VERSION
 ;(async () => {
   const back = new URLSearchParams(location.hash.slice(1)), returned = back.has('state') || back.has('error'), wanted = localStorage.getItem('state')
   if (returned) { history.replaceState(null, '', location.pathname); localStorage.removeItem('state') } // Keeps the key out of the address and history.
