@@ -1,66 +1,71 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://gmail.googleapis.com; base-uri 'none'; form-action 'none'">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Scan Papers">
-<style>body{max-width:32em;margin:0 auto;padding:48px 24px;background:#f6f4ef;color:#1c2733;font:21px/1.5 system-ui,sans-serif}h1{font-size:34px;line-height:1.2}button{display:block;width:100%;min-height:72px;border:0;border-radius:16px;background:#1d4f91;color:#fff;font:600 23px system-ui,sans-serif}button:disabled{opacity:.5}#say{margin-top:28px}a{color:#1d4f91}</style>
-<title>Scan Papers test</title></head><body>
-<h1>Scan Papers test</h1>
-<p>This puts one sample page in a new Gmail draft. It does not send anything.</p>
-<button id="go">Sign in with Google</button>
-<p id="say" role="status"></p>
-<p><a href="privacy.html">Privacy policy</a></p>
-<script>
-const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com';
-const SCOPE = 'https://www.googleapis.com/auth/gmail.compose';
-const go = document.getElementById('go'), say = t => document.getElementById('say').textContent = t;
-let token = '';
-
-function signIn() {
-  const state = crypto.randomUUID();
-  sessionStorage.setItem('state', state);
-  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
-    client_id: CLIENT, redirect_uri: location.origin + location.pathname, response_type: 'token', scope: SCOPE, state });
-}
-
-function samplePDF() {
-  const text = 'BT /F1 28 Tf 72 720 Td (Scan Papers test page) Tj ET';
-  const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
-    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>',
-    `<</Length ${text.length}>>\nstream\n${text}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
-  let pdf = '%PDF-1.4\n', table = '0000000000 65535 f \n';
-  parts.forEach((p, i) => { table += String(pdf.length).padStart(10, '0') + ' 00000 n \n'; pdf += `${i + 1} 0 obj\n${p}\nendobj\n`; });
-  return pdf + `xref\n0 6\n${table}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${pdf.length}\n%%EOF`;
-}
-
-function message() {
-  const b = 'scan-papers-part';
-  return ['MIME-Version: 1.0', 'Subject: Scan Papers test', `Content-Type: multipart/mixed; boundary=${b}`, '',
-    `--${b}`, 'Content-Type: text/plain; charset=UTF-8', '', '', `--${b}`, 'Content-Type: application/pdf',
-    'Content-Transfer-Encoding: base64', 'Content-Disposition: attachment; filename="Scan Papers test.pdf"', '',
-    btoa(samplePDF()).replace(/.{76}/g, '$&\r\n'), `--${b}--`, ''].join('\r\n');
-}
-
-async function makeDraft() {
-  go.disabled = true; say('Saving the draft…');
-  try {
-    const r = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=media', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'message/rfc822' }, body: message() });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.id) throw Error(`Gmail said no (${r.status}). ${d.error?.message || ''}`);
-    say('It works. Open Gmail on your computer and look in Drafts for "Scan Papers test".');
-    go.textContent = 'Make another draft';
-  } catch (e) { say('It did not work. ' + e.message); }
-  go.disabled = false;
-}
-
-go.onclick = () => token ? makeDraft() : signIn();
-const back = new URLSearchParams(location.hash.slice(1)), want = sessionStorage.getItem('state');
-if (location.hash) {
-  history.replaceState(null, '', location.pathname); // Keep the short-lived key out of the address and history.
-  sessionStorage.removeItem('state');
-  if (back.get('error')) say('Google did not finish the sign-in: ' + back.get('error'));
-  else if (!want || back.get('state') !== want) say('That sign-in did not match this page. Please try again.');
-  else if (!(back.get('scope') || '').split(' ').includes(SCOPE)) say('Gmail was not allowed. Sign in again and tick the Gmail box.');
-  else { token = back.get('access_token') || ''; if (token) { go.textContent = 'Make a test draft'; say('Signed in. Now press the button.'); } }
-}
-</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' blob:; connect-src https://gmail.googleapis.com; base-uri 'none'; form-action 'none'">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>Scan Papers</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0 auto; max-width: 560px; min-height: 100dvh; display: flex; flex-direction: column; gap: 20px;
+    padding: calc(24px + env(safe-area-inset-top)) 24px calc(28px + env(safe-area-inset-bottom));
+    background: #f6f4ef; color: #1c2733; font: 21px/1.4 -apple-system, system-ui, sans-serif; text-align: center; }
+  h1 { margin: 0; font-size: 26px; }
+  #message { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-height: 130px; }
+  #big { font-size: 32px; font-weight: 700; line-height: 1.2; }
+  #small { color: #56616d; overflow-wrap: anywhere; }
+  .bad #big { color: #a3261b; }
+  .good #big { color: #17683f; }
+  #pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  #pages button { position: relative; padding: 0; border: 1px solid #cfc9bb; border-radius: 10px; background: #fff; aspect-ratio: 3/4; overflow: hidden; }
+  #pages img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #pages span { position: absolute; left: 6px; bottom: 6px; min-width: 32px; padding: 2px 8px; border-radius: 16px; background: #1c2733; color: #fff; font-size: 17px; font-weight: 700; }
+  .button { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; min-height: 84px; border: 0; border-radius: 22px;
+    background: #1d4f91; color: #fff; font: 700 26px/1.2 -apple-system, system-ui, sans-serif; }
+  .button svg { width: 44px; height: 44px; }
+  #camera.first { min-height: 190px; flex-direction: column; font-size: 30px; }
+  #camera.first svg { width: 64px; height: 64px; }
+  #camera:focus-within, button:focus-visible { outline: 4px solid #e0a83a; outline-offset: 3px; }
+  #draft { background: #17683f; }
+  .plain { min-height: 60px; background: #e6e2d8; color: #1c2733; font-size: 20px; font-weight: 600; }
+  .busy .button, .busy #pages, .busy #other { opacity: .45; pointer-events: none; }
+  input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  footer { font-size: 16px; color: #56616d; overflow-wrap: anywhere; }
+  footer a, #other { color: #1d4f91; }
+  #other { border: 0; background: none; font: inherit; text-decoration: underline; padding: 8px; }
+  dialog { width: min(560px, 94vw); border: 0; border-radius: 22px; padding: 16px; background: #f6f4ef; color: inherit; }
+  dialog::backdrop { background: #1c2733cc; }
+  dialog img { display: block; width: 100%; max-height: 56vh; object-fit: contain; background: #fff; border: 1px solid #cfc9bb; margin-bottom: 14px; }
+  dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #remove { color: #a3261b; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Scan Papers</h1>
+<div id="message" role="status"><div id="big">Photograph each page</div><div id="small">Then put them all in one Gmail draft.</div></div>
+<div id="pages"></div>
+<label class="button first" id="camera">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>
+  <span id="label">Take photo</span>
+  <input id="file" type="file" accept="image/*" capture="environment">
+</label>
+<button class="button" id="draft" hidden>Put in Gmail draft</button>
+<footer><span id="who" hidden><span id="address"></span> <button id="other">Use another Gmail</button><br></span><a href="privacy.html">Privacy</a></footer>
+<dialog id="view" aria-label="One page">
+  <img id="large" alt="The page you tapped">
+  <div>
+    <button class="button plain" id="turn">Turn</button>
+    <button class="button plain" id="whole">Whole photo</button>
+    <button class="button plain" id="remove">Remove</button>
+    <button class="button plain" id="done">Done</button>
+  </div>
+</dialog>
+<script src="scan.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
