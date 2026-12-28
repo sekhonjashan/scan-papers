@@ -3,7 +3,7 @@
 // A page is { w, h, p }: width, height and one grey byte per pixel.
 const LEVELS = [[2340, .6], [2340, .45], [1900, .45], [1650, .38]]
 const TARGET = 8e6, LIMIT = 18e6
-const BORDER = .01 // Kept around the paper, as a share of the photo.
+const BORDER = .013 // Kept around the paper, as a share of the photo.
 const grey = (w, h) => ({ w, h, p: new Uint8Array(w * h) })
 
 // Cuts out the paper at these corners (null keeps the whole photo). Each of the layers (one grey, or red, green and
@@ -19,7 +19,8 @@ function cleanPage(layers, corners, turns) {
 // The corners (top left, top right, bottom right, bottom left) of the sheet, a little outside its edges, or null.
 // Two ways to look: findSheet sees the sheet as one pale patch, which copes with curled paper, blur and busy desks.
 // This one looks for the four straight lines where something light meets something darker, in any of the layers, so a
-// pale desk, a shadow or a lamp does not fool it. When neither is sure it says null. With guess, it gives its best idea.
+// pale desk, a shadow or a lamp does not fool it. The sides must end at the corners: if they go on, the shape is only
+// something printed on the page. When it is not sure it says null. With guess, it gives its best idea.
 function findPaper(layers, guess = false) {
   const small = layers.map(layer => shrink(layer, 480)), { w, h } = small[0], scale = layers[0].w / w, turn = Math.PI / 180
   const apart = (a, b) => Math.abs((a - b + 540) % 360 - 180)
@@ -44,8 +45,6 @@ function findPaper(layers, guess = false) {
   }
 
   const sheet = findSheet(small)
-  const safe = sheet && (guess || !letterhead(sheet))
-  if (safe && sheet.score > (guess ? 0 : 3.2)) return finish(sheet)
 
   // Dots on one line vote for it. A line is { a, r }: dots with x cos a + y sin a = r, light where it is more.
   const far = Math.ceil(Math.hypot(w, h)), votes = new Float32Array(360 * far * 2)
@@ -98,7 +97,7 @@ function findPaper(layers, guess = false) {
   }
   // How much of a side really has a step under it, and how far the paper bulges past the line.
   function look({ a, r, frame }, [ax, ay], [bx, by]) {
-    if (frame) return { sure: .6, bulge: 0 }
+    if (frame) return { sure: .75, bulge: 0 }
     const c = Math.cos(a * turn), s = Math.sin(a * turn), out = []
     let seen = 0, total = 0
     for (let t = .02; t < 1; t += .02) {
@@ -116,40 +115,8 @@ function findPaper(layers, guess = false) {
     return { sure: total > 8 ? seen / total : 0, bulge: Math.max(0, out[Math.trunc(out.length * .95)] || 0) }
   }
 
-  // The lightest dot around each dot: the paper behind any writing.
-  const behind = small.map(({ p }) => {
-    let from = p
-    for (const step of [1, w]) {
-      const to = new Uint8Array(p.length)
-      for (let i = 0; i < p.length; i++) for (let d = -6; d <= 6; d++) to[i] = Math.max(to[i], from[i + d * step] || 0)
-      from = to
-    }
-    return from
-  })
-  // Is there more paper with writing on it beyond this side? Then the line is only something printed on the page.
-  function writing({ a, frame }, [ax, ay], [bx, by], cut) {
-    if (frame) return false
-    const c = Math.cos(a * turn), s = Math.sin(a * turn)
-    let ink = 0, paper = 0, rays = 0
-    for (let t = .04; t < .97; t += .02) {
-      const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, level = behind.map(p => at(p, x + c * 7, y + s * 7))
-      let gone = 0, plain = 0
-      for (let d = 9; gone < 10 || cut; d++) { // Where paper runs off the photo, a dark picture may lie between.
-        const u = Math.round(x - c * d), v = Math.round(y - s * d), i = v * w + u
-        if (u < 0 || v < 0 || u >= w || v >= h) break
-        if (behind.some((p, n) => p[i] < level[n] * .87)) { gone++; continue }
-        gone = 0
-        if (d < 17) plain++
-        level.forEach((_, n) => { level[n] += (behind[n][i] - level[n]) * .1 })
-        if (small.every(({ p }, n) => p[i] < behind[n][i] * .75)) ink++
-      }
-      rays++
-      if (plain > 6) paper++
-    }
-    return ink > 12 || paper > rays * .1 && paper < rays * .9 // Paper beyond only part of it: the edge of a printed block.
-  }
   // Is there one even colour past just one side, unlike the desk past the others? It may be the page's own dark top.
-  // If its sides could not be followed, it is safer to ask than to cut.
+  // If only one of its sides could be followed, it is safer to ask than to cut.
   function letterhead({ lines, c }) {
     const past = lines.map((l, i) => {
       const [ax, ay] = c[i], [bx, by] = c[(i + 1) % 4], dx = Math.cos(l.a * turn) * 9, dy = Math.sin(l.a * turn) * 9
@@ -159,7 +126,8 @@ function findPaper(layers, guess = false) {
       if (l.frame || !oneColour(l, c[i], c[(i + 1) % 4])) return false
       const others = past.filter((_, j) => j !== i && !lines[j].frame)
       if (others.length < 2 || !others.every(o => Math.max(...o.map((v, n) => Math.abs(v - past[i][n]))) > 15)) return false
-      return !Math.min(runsOn(lines[(i + 3) % 4], c[i], c[(i + 3) % 4]), runsOn(lines[(i + 1) % 4], c[(i + 1) % 4], c[(i + 2) % 4]))
+      const on = [runsOn(lines[(i + 3) % 4], c[i], c[(i + 3) % 4]), runsOn(lines[(i + 1) % 4], c[(i + 1) % 4], c[(i + 2) % 4])]
+      return Math.max(...on) > 0 && Math.min(...on) === 0 // Only one side could be followed.
     })
   }
   // Is it one even colour just past this side?
@@ -191,6 +159,23 @@ function findPaper(layers, guess = false) {
     return end > 10 ? end : 0
   }
 
+  // Does this side of the paper carry on past a corner? Then the corner is only something printed on the page.
+  function goesOn({ a, frame }, [x, y], [fx, fy]) {
+    if (frame) return 0
+    const c = Math.cos(a * turn), s = Math.sin(a * turn), long = Math.hypot(x - fx, y - fy), dx = (x - fx) / long, dy = (y - fy) / long
+    let seen = 0, all = 0
+    for (let d = 8; d < 8 + Math.max(20, long * .15); d += 2) {
+      const u = x + dx * d, v = y + dy * d
+      if (u < 4 || v < 4 || u > w - 5 || v > h - 5) break
+      all++
+      for (let e = -4; e <= 4; e++) {
+        const i = Math.round(v + s * e) * w + Math.round(u + c * e)
+        if (way[i] >= 0 && apart(way[i], a) < 15) { seen++; break }
+      }
+    }
+    return all > 5 ? seen / all : 0
+  }
+
   const found = []
   for (const left of sides[0]) for (const top of sides[1]) for (const right of sides[2]) {
     if (apart(left.a, right.a) < 150 || apart(left.a, top.a) < 55 || apart(left.a, top.a) > 125) continue
@@ -203,20 +188,32 @@ function findPaper(layers, guess = false) {
       if (area < .06) continue
       const lines = [top, right, bottom, left], seen = lines.map((l, i) => look(l, c[i], c[(i + 1) % 4]))
       if (seen.some((s, i) => !lines[i].frame && s.sure < (lines.some(l => l.frame) ? .8 : .55))) continue
-      found.push({ lines, seen, c, score: seen.reduce((sum, s) => sum + s.sure, 0) / 4 + area * .25 })
+      const more = lines.map((l, i) => l.frame ? 0 : Math.min(goesOn(lines[(i + 3) % 4], c[i], c[(i + 3) % 4]), goesOn(lines[(i + 1) % 4], c[(i + 1) % 4], c[(i + 2) % 4])))
+      found.push({ lines, seen, c, score: seen.reduce((sum, s) => sum + s.sure, 0) / 4 + area * .25 - Math.max(...more) * .5 })
     }
   }
   found.sort((a, b) => b.score - a.score)
-  const best = found.slice(0, 60).find(({ lines, c }) => !lines.some((l, i) => writing(l, c[i], c[(i + 1) % 4], lines.some(l => l.frame))))
-  if (best) return finish(best)
-  return safe && sheet.score > 3.1 ? finish(sheet) : null
+  // Sure when both ways see the same sheet, or when no other shape comes close.
+  const best = found[0], unlike = (c, d) => Math.max(...c.map(([x, y], i) => Math.hypot(x - d[i][0], y - d[i][1]))) / w
+  if (guess) return best || sheet ? finish(best || sheet) : null
+  if (best && !letterhead(best)) {
+    // An edge that is seen beats the edge of the photo. A smaller shape inside this one matters less: no paper is lost.
+    const rival = f => unlike(f.c, best.c) > .08 && !f.lines.every((l, i) => l === best.lines[i] || l.frame)
+    const inside = f => f.lines.every((l, i) => {
+      const { a, r, frame } = best.lines[i], [x, y] = f.c[i], [u, v] = f.c[(i + 1) % 4]
+      return l.frame || frame || (x + u) / 2 * Math.cos(a * turn) + (y + v) / 2 * Math.sin(a * turn) > r - w * .02
+    })
+    const clear = !found.some(f => rival(f) && f.score > best.score - (inside(f) ? .015 : .04))
+    if (sheet && unlike(sheet.c, best.c) < .05 || best.score > 1 && clear) return finish(best)
+  }
+  return sheet && sheet.score > 3.2 && !letterhead(sheet) ? finish(sheet) : null
 
   // A small border all round, so no edge of the paper is ever lost.
   function finish({ lines, seen, c }) {
     const past = (before, after, l, here, next, i) => {
       const one = runsOn(before, here, c[(i + 3) % 4]), other = runsOn(after, next, c[(i + 2) % 4])
-      // Around a patch, a dark top is only believed when it is one even colour and both of its sides run on.
-      return !sheet || c !== sheet.c ? Math.max(one, other) : oneColour(l, here, next) ? Math.min(one, other) : 0
+      // A dark top is only believed when it is one even colour and both of its sides run on.
+      return oneColour(l, here, next) ? Math.min(one, other) : 0
     }
     const moved = lines.map((l, i) => {
     if (l.frame) return l

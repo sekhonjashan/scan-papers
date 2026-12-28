@@ -1,4 +1,4 @@
-const VERSION = 9 // Raise it with every change, here and in all ?v= numbers in scan.html.
+const VERSION = 10 // Raise it with every change, here and in all ?v= numbers in scan.html.
 const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com'
 const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
