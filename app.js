@@ -3,7 +3,7 @@ const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
 const $ = id => document.getElementById(id)
 const count = n => n === 1 ? '1 page' : n + ' pages'
-let pages = []   // { id, photo, view, whole, turns }, kept on this phone until Gmail has the draft.
+let pages = []   // { id, photo, view, size, whole, turns, colour }, kept on this phone until Gmail has the draft.
 let open = null  // The page being looked at.
 let token = ''   // Google's one-hour key. Never stored.
 let until = 0    // When that key runs out.
@@ -45,17 +45,20 @@ async function jpegOf(canvas, quality) {
   if (!blob || blob.type !== 'image/jpeg') throw Error('no picture')
   return blob.arrayBuffer()
 }
-async function clean(photo, whole, turns) {
+// The cleaned page, and how much room it takes in the PDF.
+async function clean(photo, whole, turns, colour) {
   const { canvas, pen } = await canvasOf(photo, 3000), { width: w, height: h } = canvas, { data } = pen.getImageData(0, 0, w, h)
   if (w < 50 || h < 50) throw Error('too small')
   const p = new Uint8Array(w * h)
   for (let i = 0; i < p.length; i++) p[i] = (data[i * 4] * 299 + data[i * 4 + 1] * 587 + data[i * 4 + 2] * 114 + 500) / 1000
-  const page = cleanPage({ w, h, p }, whole, turns)
+  const layer = n => ({ w, h, p: p.map((_, i) => data[i * 4 + n]) })
+  const [red, green = red, blue = red] = cleanPage({ w, h, p }, whole, turns, colour ? [layer(0), layer(1), layer(2)] : undefined), page = red
   canvas.width = page.w; canvas.height = page.h
   const out = pen.createImageData(page.w, page.h)
-  for (let i = 0; i < page.p.length; i++) { out.data[i * 4] = out.data[i * 4 + 1] = out.data[i * 4 + 2] = page.p[i]; out.data[i * 4 + 3] = 255 }
+  for (let i = 0; i < page.p.length; i++) { out.data[i * 4] = red.p[i]; out.data[i * 4 + 1] = green.p[i]; out.data[i * 4 + 2] = blue.p[i]; out.data[i * 4 + 3] = 255 }
   pen.putImageData(out, 0, 0)
-  return jpegOf(canvas, .92)
+  const view = await jpegOf(canvas, .92)
+  return { view, size: (await drawForPDF({ view }, ...LEVELS[0])).jpeg.length }
 }
 async function drawForPDF(page, longSide, quality) {
   const { canvas } = await canvasOf(page.view, longSide), { width: w, height: h } = canvas
@@ -77,12 +80,14 @@ function render() {
   }))
   $('camera').classList.toggle('first', !pages.length)
   $('label').textContent = pages.length ? 'Take next photo' : 'Take photo'
-  $('draft').hidden = !pages.length
+  $('draft').hidden = $('name').hidden = !pages.length
   const address = localStorage.getItem('gmail')
   $('who').hidden = !address; $('address').textContent = address || ''
 }
 function look() { $('large').src = urls[pages.indexOf(open)]; $('whole').textContent = open.whole ? 'Cut out paper' : 'Whole photo' }
-const ready = () => pages.length ? show('', count(pages.length) + ' ready', 'Tap a page to check it. Take the next one, or put them in Gmail.') : show('', 'Photograph each page', 'Then put them all in one Gmail draft.')
+const room = bytes => bytes < 1e6 ? Math.max(1, Math.round(bytes / 1e3)) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB'
+const total = () => 'About ' + room(Math.min(TARGET, pages.reduce((sum, p) => sum + p.size, 0))) // Bigger sets are squeezed to fit.
+const ready = () => pages.length ? show('', count(pages.length) + ' ready', `${total()}. Tap a page to check it. Take the next one, or put them in Gmail.`) : show('', 'Photograph each page', 'Then put them all in one Gmail draft.')
 const paint = () => new Promise(done => setTimeout(done, 50)) // Lets the words appear before the hard work.
 
 $('file').onchange = async () => {
@@ -91,14 +96,14 @@ $('file').onchange = async () => {
   show('busy', 'Cleaning the page…', 'Please wait a moment.')
   await paint()
   try {
-    const page = { whole: false, turns: 0 }
+    const page = { whole: false, turns: 0, colour: $('colour').checked }
     page.photo = await jpegOf((await canvasOf(await file.arrayBuffer(), 3000)).canvas, .88)
-    page.view = await clean(page.photo, false, 0)
+    Object.assign(page, await clean(page.photo, false, 0, page.colour))
     try { page.id = await change(s => s.add(page)) }
     catch { show('bad', 'Page not saved', 'This phone has no room for it. Put your pages in Gmail first, or free some space.'); return }
     pages.push(page)
     render()
-    show('good', `Page ${pages.length} is ready ✓`, 'Take the next one, or put them in Gmail.')
+    show('good', `Page ${pages.length} is ready ✓`, `${total()} so far. Take the next one, or put them in Gmail.`)
   } catch { show('bad', 'Please take it again', 'That photo could not be read.') }
   finally { $('file').value = '' }
 }
@@ -106,13 +111,33 @@ async function redo(whole, turns) {
   const buttons = [...$('view').querySelectorAll('button')]
   buttons.forEach(b => b.disabled = true)
   try {
-    const next = { ...open, whole, turns, view: await clean(open.photo, whole, turns) }
+    const next = { ...open, whole, turns, ...await clean(open.photo, whole, turns, open.colour) }
     await change(s => s.put(next))
     Object.assign(open, next)
-    render(); look()
+    render(); look(); ready()
   } catch { $('view').close(); show('bad', 'That did not work', 'Your page is unchanged.') }
   finally { buttons.forEach(b => b.disabled = false) }
 }
+async function recolour() {
+  const colour = $('colour').checked
+  localStorage.setItem('colour', colour ? 'yes' : '')
+  try {
+    for (const [i, page] of pages.entries()) {
+      if (page.colour === colour) continue
+      show('busy', colour ? 'Changing to colour…' : 'Changing to black and white…', `Page ${i + 1} of ${pages.length}`)
+      await paint()
+      const next = { ...page, colour, ...await clean(page.photo, page.whole, page.turns, colour) }
+      await change(s => s.put(next))
+      Object.assign(page, next)
+    }
+    ready()
+  } catch { show('bad', 'Not all pages changed', 'Your pages are safe. Please try again.') }
+  render()
+}
+$('grey').onchange = $('colour').onchange = recolour
+$('subject').oninput = () => localStorage.setItem('subject', $('subject').value) // Google's sign-in leaves this page.
+$('subject').onkeydown = e => { if (e.key === 'Enter') $('subject').blur() }
+const today = () => { const d = new Date(); return `Scan ${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getFullYear()}` }
 $('turn').onclick = () => redo(open.whole, (open.turns + 1) % 4)
 $('whole').onclick = () => redo(!open.whole, open.turns)
 $('done').onclick = () => $('view').close()
@@ -146,10 +171,9 @@ async function makeDraft() {
   try { pdf = await buildPDF(pages, drawForPDF) }
   catch (problem) { show('bad', 'PDF not made', (problem.message.startsWith('There are') ? problem.message : 'Please try again.') + ' Your pages are safe.'); return }
   show('busy', 'Putting it in Gmail…', 'Please keep this page open.')
-  const date = new Date(), month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][date.getMonth()]
   try {
     const made = await gmail('upload/gmail/v1/users/me/drafts?uploadType=media',
-      { method: 'POST', headers: { 'Content-Type': 'message/rfc822' }, body: new Blob(draftMessage(`Scan ${date.getDate()} ${month} ${date.getFullYear()}`, pdf)) })
+      { method: 'POST', headers: { 'Content-Type': 'message/rfc822' }, body: new Blob(draftMessage($('subject').value.trim() || today(), pdf)) })
     if (!made.id) throw Error('no draft')
   } catch (problem) {
     token = '' // A refused key can look just like no internet here, so the next press always signs in afresh.
@@ -159,8 +183,9 @@ async function makeDraft() {
   }
   const sent = pages.length
   try { await change(s => s.clear()); pages = [] } catch {} // If this fails the pages simply stay.
+  localStorage.removeItem('subject'); $('subject').value = ''
   render()
-  show('good', 'Your draft is ready ✓', `${count(sent)}. On your computer, open Gmail, then Drafts.`)
+  show('good', 'Your draft is ready ✓', `${count(sent)}, ${room(pdf.length)}. On your computer, open Gmail, then Drafts.`)
   try {
     const { emailAddress } = await gmail('gmail/v1/users/me/profile')
     localStorage.setItem('gmail', emailAddress)
@@ -174,8 +199,11 @@ $('other').onclick = () => { localStorage.removeItem('gmail'); token = ''; rende
 ;(async () => {
   const back = new URLSearchParams(location.hash.slice(1)), returned = back.has('state') || back.has('error'), wanted = localStorage.getItem('state')
   if (returned) { history.replaceState(null, '', location.pathname); localStorage.removeItem('state') } // Keeps the key out of the address and history.
-  try { pages = await wait((await store).transaction('pages').objectStore('pages').getAll()) }
+  try { pages = await wait((await store).transaction('pages').objectStore('pages').getAll())
+    for (const p of pages) p.size ??= p.view.byteLength / 2 } // A guess, for pages from before sizes were kept.
   catch { show('bad', 'Pages cannot be kept', 'Please open this page in Safari, not in a private tab.'); return }
+  $(localStorage.getItem('colour') ? 'colour' : 'grey').checked = true
+  $('subject').value = localStorage.getItem('subject') || ''; $('subject').placeholder = today()
   render(); ready()
   if (!returned) return
   if (!wanted || back.get('state') !== wanted) show('bad', 'Please sign in again', 'Press the green button. Your pages are safe.')

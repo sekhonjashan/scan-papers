@@ -4,12 +4,15 @@ const LEVELS = [[2340, .6], [2340, .45], [1900, .45], [1650, .38]]
 const TARGET = 8e6, LIMIT = 18e6
 const grey = (w, h) => ({ w, h, p: new Uint8Array(w * h) })
 
-function cleanPage(photo, whole, turns) {
+// The paper is found in the grey photo. Each of the layers (just the grey one, or red, green and blue) is then
+// cleaned the same way, which also takes the yellow of a lamp out of a colour page.
+function cleanPage(photo, whole, turns, layers = [photo]) {
   const corners = whole ? null : findPaper(photo)
-  let page = shrink(corners ? flatten(photo, corners) : photo, LEVELS[0][0])
-  page = whiten(page)
-  for (let i = 0; i < turns % 4; i++) page = turnRight(page)
-  return page
+  return layers.map(layer => {
+    let page = whiten(shrink(corners ? flatten(layer, corners) : layer, LEVELS[0][0]))
+    for (let i = 0; i < turns % 4; i++) page = turnRight(page)
+    return page
+  })
 }
 
 // The corners (top left, top right, bottom right, bottom left) of a sheet lighter than what it lies on, or null.
@@ -226,15 +229,33 @@ async function buildPDF(pages, draw) {
   return smallest
 }
 
-// A draft with the PDF attached, as pieces of an email. title is plain letters, made by the page itself.
-function draftMessage(title, pdf) {
+function fileName(subject) {
+  return ([...subject.replace(/[\x00-\x1f/\\:*?"<>|]/g, ' ')].slice(0, 80).join('').replace(/^[ .]+|[ .]+$/g, '') || 'Scan') + '.pdf'
+}
+
+// Any language in an email heading, in pieces short enough for the rules of email.
+function heading(text) {
+  if (/^[ -~]*$/.test(text) && !text.includes('=?')) return text
+  const words = ['']
+  for (const letter of text) {
+    if (new TextEncoder().encode(words.at(-1) + letter).length > 45) words.push('')
+    words[words.length - 1] += letter
+  }
+  return words.map(w => `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(w)))}?=`).join('\r\n ')
+}
+
+// A draft with the PDF attached, as pieces of an email.
+function draftMessage(subject, pdf) {
+  subject = new TextDecoder().decode(new TextEncoder().encode(subject)).replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim() // No line breaks in a heading.
+  const name = fileName(subject), attached = /^[ -~]*$/.test(name) ? `filename="${name}"`
+    : `filename*=UTF-8''${encodeURIComponent(name).replace(/['()*!]/g, c => '%' + c.charCodeAt(0).toString(16))}`
   const edge = 'scan-papers-' + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16)).join('')
   const lines = []
   for (let i = 0; i < pdf.length; i += 57) lines.push(btoa(String.fromCharCode(...pdf.subarray(i, i + 57))))
-  return [`MIME-Version: 1.0\r\nSubject: ${title}\r\nContent-Type: multipart/mixed; boundary=${edge}\r\n\r\n` +
+  return [`MIME-Version: 1.0\r\nSubject: ${heading(subject)}\r\nContent-Type: multipart/mixed; boundary=${edge}\r\n\r\n` +
     `--${edge}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n\r\n--${edge}\r\nContent-Type: application/pdf\r\n` +
-    `Content-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${title}.pdf"\r\n\r\n`,
+    `Content-Transfer-Encoding: base64\r\nContent-Disposition: attachment; ${attached}\r\n\r\n`,
     lines.join('\r\n'), `\r\n--${edge}--\r\n`]
 }
 
-if (typeof module !== 'undefined') module.exports = { cleanPage, findPaper, writePDF, buildPDF, draftMessage, jpegColours }
+if (typeof module !== 'undefined') module.exports = { cleanPage, findPaper, writePDF, buildPDF, draftMessage, fileName }
