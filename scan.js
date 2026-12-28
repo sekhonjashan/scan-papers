@@ -17,10 +17,12 @@ function cleanPage(layers, corners, turns) {
 }
 
 // The corners (top left, top right, bottom right, bottom left) of the sheet, a little outside its edges, or null.
-// It looks for the four straight lines where something light meets something darker, in any of the layers, so a
-// pale desk, a shadow or a lamp does not fool it. When unsure it says null, and the whole photo is kept.
-function findPaper(layers) {
+// Two ways to look: findSheet sees the sheet as one pale patch, which copes with curled paper, blur and busy desks.
+// This one looks for the four straight lines where something light meets something darker, in any of the layers, so a
+// pale desk, a shadow or a lamp does not fool it. When neither is sure it says null. With guess, it gives its best idea.
+function findPaper(layers, guess = false) {
   const small = layers.map(layer => shrink(layer, 480)), { w, h } = small[0], scale = layers[0].w / w, turn = Math.PI / 180
+  const apart = (a, b) => Math.abs((a - b + 540) % 360 - 180)
   const at = (p, x, y) => p[Math.max(0, Math.min(h - 1, Math.round(y))) * w + Math.max(0, Math.min(w - 1, Math.round(x)))]
 
   // Every dot on a clean step from dark to light: how strong it is, and which way the light side lies (0 to 359 degrees).
@@ -41,6 +43,10 @@ function findPaper(layers) {
     strong[i] = g; way[i] = angle
   }
 
+  const sheet = findSheet(small)
+  const safe = sheet && (guess || !letterhead(sheet))
+  if (safe && sheet.score > (guess ? 0 : 3.2)) return finish(sheet)
+
   // Dots on one line vote for it. A line is { a, r }: dots with x cos a + y sin a = r, light where it is more.
   const far = Math.ceil(Math.hypot(w, h)), votes = new Float32Array(360 * far * 2)
   const cos = Float64Array.from({ length: 360 }, (_, a) => Math.cos(a * turn)), sin = Float64Array.from({ length: 360 }, (_, a) => Math.sin(a * turn))
@@ -48,7 +54,6 @@ function findPaper(layers) {
     const a = (way[i] + d + 360) % 360
     votes[a * far * 2 + Math.round(i % w * cos[a] + Math.trunc(i / w) * sin[a]) + far] += Math.min(strong[i], 80)
   }
-  const apart = (a, b) => Math.abs((a - b + 540) % 360 - 180)
   // The best lines for the left, top, right and bottom, and the photo's own edge, as paper may run off it.
   const sides = [0, 90, 180, 270].map((middle, side) => {
     const lines = [{ a: middle, r: [0, 0, 1 - w, 1 - h][side], frame: true }], tried = []
@@ -87,7 +92,7 @@ function findPaper(layers) {
     }
     return { ...line, a, r }
   }
-  const cross = (l, m) => {
+  function cross(l, m) {
     const c = Math.cos(l.a * turn), s = Math.sin(l.a * turn), d = Math.cos(m.a * turn), t = Math.sin(m.a * turn), z = c * t - s * d
     return [(l.r * t - m.r * s) / z, (m.r * c - l.r * d) / z]
   }
@@ -143,18 +148,45 @@ function findPaper(layers) {
     }
     return ink > 12 || paper > rays * .1 && paper < rays * .9 // Paper beyond only part of it: the edge of a printed block.
   }
+  // Is there one even colour past just one side, unlike the desk past the others? It may be the page's own dark top.
+  // If its sides could not be followed, it is safer to ask than to cut.
+  function letterhead({ lines, c }) {
+    const past = lines.map((l, i) => {
+      const [ax, ay] = c[i], [bx, by] = c[(i + 1) % 4], dx = Math.cos(l.a * turn) * 9, dy = Math.sin(l.a * turn) * 9
+      return small.map(({ p }) => [.2, .35, .5, .65, .8].map(t => at(p, ax + (bx - ax) * t - dx, ay + (by - ay) * t - dy)).sort((a, b) => a - b)[2])
+    })
+    return lines.some((l, i) => {
+      if (l.frame || !oneColour(l, c[i], c[(i + 1) % 4])) return false
+      const others = past.filter((_, j) => j !== i && !lines[j].frame)
+      if (others.length < 2 || !others.every(o => Math.max(...o.map((v, n) => Math.abs(v - past[i][n]))) > 15)) return false
+      return !Math.min(runsOn(lines[(i + 3) % 4], c[i], c[(i + 3) % 4]), runsOn(lines[(i + 1) % 4], c[(i + 1) % 4], c[(i + 2) % 4]))
+    })
+  }
+  // Is it one even colour just past this side?
+  function oneColour({ a }, [ax, ay], [bx, by]) {
+    const c = Math.cos(a * turn), s = Math.sin(a * turn), jumps = []
+    let last = null
+    for (let t = .05; t < .96; t += .03) {
+      const now = small.map(({ p }) => at(p, ax + (bx - ax) * t - c * 9, ay + (by - ay) * t - s * 9))
+      if (last) jumps.push(Math.max(...now.map((v, n) => Math.abs(v - last[n]))))
+      last = now
+    }
+    return jumps.filter(v => v < 18).length > jumps.length * .85
+  }
   // How far the paper's side runs on past a corner, as it does when the top of the page is printed dark.
   function runsOn({ a, frame }, [x, y], [fx, fy]) {
     if (frame) return 0
     const c = Math.cos(a * turn), s = Math.sin(a * turn), long = Math.hypot(x - fx, y - fy), dx = (x - fx) / long, dy = (y - fy) / long
-    let end = 0
-    for (let d = 3; d - end < 5 && d < long / 3; d++) {
-      const u = x + dx * d, v = y + dy * d
-      if (u < 3 || v < 3 || u > w - 4 || v > h - 4) break
-      for (let e = -2; e <= 2; e++) {
-        const i = Math.round(v + s * e) * w + Math.round(u + c * e)
-        if (any[i] > 45 && Math.min(apart(slope[i], a), 180 - apart(slope[i], a)) < 12) { end = d; break }
+    let end = 0, off = 0 // It may curve a little.
+    for (let d = 3; d - end < 9 && d < long / 3; d++) {
+      let best = 25, step = null
+      for (let e = off - 2; e <= off + 2; e++) {
+        const u = x + dx * d + c * e, v = y + dy * d + s * e, i = Math.round(v) * w + Math.round(u)
+        if (u < 3 || v < 3 || u > w - 4 || v > h - 4) continue
+        const g = any[i] - 6 * Math.abs(e - off)
+        if (g > best && Math.min(apart(slope[i], a), 180 - apart(slope[i], a)) < 18) { best = g; step = e }
       }
+      if (step !== null) { end = d; off = step }
     }
     return end > 10 ? end : 0
   }
@@ -176,14 +208,150 @@ function findPaper(layers) {
   }
   found.sort((a, b) => b.score - a.score)
   const best = found.slice(0, 60).find(({ lines, c }) => !lines.some((l, i) => writing(l, c[i], c[(i + 1) % 4], lines.some(l => l.frame))))
-  if (!best) return null
+  if (best) return finish(best)
+  return safe && sheet.score > 3.1 ? finish(sheet) : null
+
   // A small border all round, so no edge of the paper is ever lost.
-  const { lines, seen, c } = best, moved = lines.map((l, i) => {
+  function finish({ lines, seen, c }) {
+    const past = (before, after, l, here, next, i) => {
+      const one = runsOn(before, here, c[(i + 3) % 4]), other = runsOn(after, next, c[(i + 2) % 4])
+      // Around a patch, a dark top is only believed when it is one even colour and both of its sides run on.
+      return !sheet || c !== sheet.c ? Math.max(one, other) : oneColour(l, here, next) ? Math.min(one, other) : 0
+    }
+    const moved = lines.map((l, i) => {
     if (l.frame) return l
     const before = lines[(i + 3) % 4], after = lines[(i + 1) % 4], here = c[i], next = c[(i + 1) % 4]
-    return { a: l.a, r: l.r - Math.max(w, h) * BORDER - seen[i].bulge - Math.max(runsOn(before, here, c[(i + 3) % 4]), runsOn(after, next, c[(i + 2) % 4])) }
+    return { a: l.a, r: l.r - Math.max(w, h) * BORDER - seen[i].bulge - past(before, after, l, here, next, i) }
   })
-  return [[3, 0], [0, 1], [1, 2], [2, 3]].map(([i, j]) => cross(moved[i], moved[j]).map(v => (v + .5) * scale))
+  return [[3, 0], [0, 1], [1, 2], [2, 3]].map(([i, j]) => cross(moved[i], moved[j]).map(v => (v + .5) * scale)) }
+}
+// Finds the sheet as one pale, even patch in the middle of the photo. It tries many ways to tell the patch from the
+// desk, puts a four-sided shape around each, and gives the shape that fits best: { lines, seen, c, score }, or null.
+function findSheet(photo) {
+  const small = photo.map(layer => shrink(layer, 320)), { w, h } = small[0], size = w * h, scale = photo[0].w / w
+  // The most (or least) of the dots around each dot.
+  const around = (from, reach, pick) => {
+    for (const step of [1, w]) {
+      const to = new Uint8Array(size), end = step === 1 ? w : h
+      for (let i = 0; i < size; i++) {
+        const here = step === 1 ? i % w : Math.trunc(i / w)
+        let v = from[i]
+        for (let d = Math.max(-reach, -here); d <= reach && here + d < end; d++) v = pick(v, from[i + d * step])
+        to[i] = v
+      }
+      from = to
+    }
+    return from
+  }
+  const even = small.map(({ p }) => around(around(p, 4, Math.max), 4, Math.min)) // The paper without its writing.
+  const least = new Uint8Array(size), mean = new Uint8Array(size), step = new Uint8Array(size)
+  for (let i = 0; i < size; i++) {
+    const v = even.map(p => p[i]), x = i % w
+    least[i] = Math.min(...v); mean[i] = v.reduce((a, b) => a + b) / v.length
+    if (x && x < w - 1 && i >= w && i < size - w) step[i] = Math.min(255, 2 * Math.max(...even.map(p => Math.hypot(p[i + 1] - p[i - 1], p[i + w] - p[i - w]))))
+  }
+  const ways = [8, 12, 16, 22, 30, 42, 60].map(t => i => step[i] < t) // No step inside the patch,
+  for (const p of [least, mean]) for (let t = 50; t < 245; t += 8) ways.push(i => p[i] >= t) // or all of it this light.
+
+  const area = c => Math.abs(c.reduce((sum, [x, y], i) => { const [u, v] = c[(i + 1) % c.length]; return sum + x * v - u * y }, 0)) / 2
+  const found = []
+  for (const inside of ways) {
+    const mask = around(Uint8Array.from({ length: size }, (_, i) => inside(i) ? 1 : 0), 3, Math.min) // Cuts thin bridges to other pale things.
+    const patch = middlePatch(mask, w, h)
+    if (patch.length < size * .1) continue
+    const from = new Int32Array(h).fill(w), to = new Int32Array(h).fill(-1), dots = []
+    for (const i of patch) { const y = Math.trunc(i / w), x = i % w; from[y] = Math.min(from[y], x); to[y] = Math.max(to[y], x) }
+    let filled = 0
+    for (let y = 0; y < h; y++) if (to[y] >= 0) { // The 3 puts back what the mask lost.
+      filled += to[y] - from[y] + 7
+      dots.push([from[y] - 3, y - 3], [from[y] - 3, y + 3], [to[y] + 3, y - 3], [to[y] + 3, y + 3])
+    }
+    const c = fourSides(outline(dots), area)
+    if (!c) continue
+    const share = area(c) / size, fill = Math.min(1, filled / area(c))
+    if (share < .12 || share > 1.02 || fill < .8) continue
+    // Each side should have something darker beyond it.
+    const sides = c.map(([x, y], i) => {
+      const [u, v] = c[(i + 1) % 4], long = Math.hypot(u - x, v - y), nx = (y - v) / long, ny = (u - x) / long
+      let good = 0, all = 0, off = 0
+      for (let t = .06; t < .95; t += .02) {
+        const px = x + (u - x) * t, py = y + (v - y) * t, ox = Math.round(px - nx * 4), oy = Math.round(py - ny * 4)
+        if (ox < 1 || oy < 1 || ox > w - 2 || oy > h - 2) { off++; continue }
+        all++
+        if ([3, 6, 9].some(d => {
+          const a = Math.round(px + nx * d), b = Math.round(py + ny * d), i = b * w + a, o = oy * w + ox
+          return a >= 0 && b >= 0 && a < w && b < h && (mean[i] - mean[o] > 5 || least[i] - least[o] > 7)
+        })) good++
+      }
+      const frame = off > all // The paper runs off the photo here.
+      return { line: { a: (Math.atan2(ny, nx) * 180 / Math.PI + 360) % 360, r: ((x + .5) * nx + (y + .5) * ny) * scale - .5 * (nx + ny), frame }, sure: frame ? .55 : good / all }
+    })
+    const sure = sides.map(s => s.sure)
+    found.push({ c, lines: sides.map(s => s.line), seen: sides.map(() => ({ bulge: 0 })), score: fill * 1.5 + sure.reduce((a, b) => a + b) / 4 + Math.min(...sure) * .5 + share * .3 })
+  }
+  // A shape found in many ways is the likeliest.
+  const again = f => found.filter(g => g.c.every(([x, y], i) => Math.hypot(x - f.c[i][0], y - f.c[i][1]) < w * .035)).length
+  const best = found.map(f => ({ ...f, score: f.score + Math.min(again(f), 8) * .04 })).sort((a, b) => b.score - a.score)[0]
+  return best ? { ...best, c: best.c.map(p => p.map(v => (v + .5) * scale - .5)) } : null
+}
+
+// The dots of the biggest joined-up patch that reaches the middle of the photo.
+function middlePatch(mask, w, h) {
+  const seen = new Uint8Array(w * h), queue = new Int32Array(w * h)
+  let best = []
+  for (let y = Math.trunc(h * .3); y < h * .7; y += 6) for (let x = Math.trunc(w * .3); x < w * .7; x += 6) {
+    const start = y * w + x
+    if (!mask[start] || seen[start]) continue
+    let n = 0
+    const add = i => { if (mask[i] && !seen[i]) { seen[i] = 1; queue[n++] = i } }
+    add(start)
+    for (let k = 0; k < n; k++) {
+      const i = queue[k], u = i % w
+      if (u) add(i - 1)
+      if (u < w - 1) add(i + 1)
+      if (i >= w) add(i - w)
+      if (i < w * h - w) add(i + w)
+    }
+    if (n > best.length) best = queue.slice(0, n)
+  }
+  return best
+}
+
+// The outer corners of a set of dots, going right along the top.
+function outline(dots) {
+  dots.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const half = list => {
+    const out = []
+    for (const [x, y] of list) {
+      while (out.length > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (y - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (x - out.at(-2)[0]) <= 0) out.pop()
+      out.push([x, y])
+    }
+    return out.slice(0, -1)
+  }
+  return [...half(dots), ...half([...dots].reverse())]
+}
+
+// Drops the least useful side, again and again, until four are left. The shape only ever grows, so no paper is lost.
+function fourSides(c, area) {
+  c = [...c]
+  while (c.length > 4) {
+    let cut = null
+    for (let i = 0; i < c.length; i++) {
+      const [a, b, d, e] = [-1, 0, 1, 2].map(n => c[(i + n + c.length) % c.length])
+      const x = b[0] - a[0], y = b[1] - a[1], u = d[0] - e[0], v = d[1] - e[1], z = x * v - y * u
+      if (Math.abs(z) < 1e-6) continue
+      const t = ((e[0] - a[0]) * v - (e[1] - a[1]) * u) / z, s = ((e[0] - a[0]) * y - (e[1] - a[1]) * x) / z
+      if (t < 1 || s < 1) continue
+      const corner = [a[0] + x * t, a[1] + y * t], more = area([b, corner, d])
+      if (!cut || more < cut.more) cut = { i, corner, more }
+    }
+    if (!cut) return null
+    c[cut.i] = cut.corner
+    c.splice((cut.i + 1) % c.length, 1)
+  }
+  if (c.length < 4) return null
+  const first = c.reduce((best, [x, y], i) => x + y < c[best][0] + c[best][1] ? i : best, 0)
+  return [...c.slice(first), ...c.slice(0, first)]
 }
 
 // Looks at the sheet straight from above.
@@ -237,7 +405,7 @@ function spread(from, to, add) {
 
 // Evens out shadows, so paper is white and ink stays dark.
 function whiten({ w, h, p }) {
-  const tile = Math.max(8, Math.trunc(Math.max(w, h) / 40)), cols = Math.ceil(w / tile), rows = Math.ceil(h / tile)
+  const tile = Math.max(2, Math.trunc(Math.max(w, h) / 290)), cols = Math.ceil(w / tile), rows = Math.ceil(h / tile)
   let paper = new Float64Array(cols * rows)
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const values = []
@@ -246,7 +414,11 @@ function whiten({ w, h, p }) {
     values.sort((a, b) => a - b)
     paper[r * cols + c] = values[Math.trunc(values.length * 85 / 100)]
   }
-  paper = around(around(paper, cols, rows, true), cols, rows, false) // Dark stamps borrow from paper nearby, then soften.
+  // Ink and stamps borrow from paper nearby. The second step puts the edge of a shadow back where it was, so the
+  // shadow of a hand or the phone goes too. Then soften.
+  const least = list => Math.min(...list), most = list => Math.max(...list)
+  paper = around(around(paper, cols, rows, 10, most), cols, rows, 10, least)
+  paper = around(paper, cols, rows, 1, list => list.reduce((sum, v) => sum + v, 0) / list.length)
   const level = { w: cols, h: rows, p: Uint8Array.from(paper, v => Math.max(v, 60)) }, out = grey(w, h)
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
     const v = p[i] / sample(level, (x + .5) / tile - .5, (y + .5) / tile - .5)
@@ -255,13 +427,13 @@ function whiten({ w, h, p }) {
   return out
 }
 
-function around(values, cols, rows, highest) {
-  return values.map((_, i) => {
-    const r = Math.trunc(i / cols), c = i % cols
-    let sum = 0, n = 0, top = 0
-    for (let y = Math.max(0, r - 1); y <= Math.min(rows - 1, r + 1); y++)
-      for (let x = Math.max(0, c - 1); x <= Math.min(cols - 1, c + 1); x++) { const v = values[y * cols + x]; sum += v; n++; top = Math.max(top, v) }
-    return highest ? top : sum / n
+// Joins each value with those up to reach away, first along the rows, then along the columns.
+function around(values, cols, rows, reach, join) {
+  const across = values.map((_, i) => { const c = i % cols; return join(values.subarray(i - Math.min(reach, c), i + Math.min(reach, cols - 1 - c) + 1)) })
+  return across.map((_, i) => {
+    const r = Math.trunc(i / cols), list = []
+    for (let y = Math.max(0, r - reach); y <= Math.min(rows - 1, r + reach); y++) list.push(across[y * cols + i % cols])
+    return join(list)
   })
 }
 

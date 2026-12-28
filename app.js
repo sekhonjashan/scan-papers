@@ -1,10 +1,10 @@
-const VERSION = 8 // Raise it with every change, here and in all ?v= numbers in scan.html.
+const VERSION = 9 // Raise it with every change, here and in all ?v= numbers in scan.html.
 const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com'
 const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
 const $ = id => document.getElementById(id)
 const count = n => n === 1 ? '1 page' : n + ' pages'
-let pages = []   // { id, photo, view, size, whole, turns, colour, corners }, kept on this phone until Gmail has the draft.
+let pages = []   // { id, photo, view, size, whole, turns, colour, corners, guess }, kept on this phone until Gmail has the draft.
 let open = null  // The page being looked at.
 let token = ''   // Google's one-hour key. Never stored.
 let until = 0    // When that key runs out.
@@ -54,13 +54,14 @@ async function clean(photo, whole, turns, colour, known) {
   for (let i = 0; i < p.length; i++) p[i] = (data[i * 4] * 299 + data[i * 4 + 1] * 587 + data[i * 4 + 2] * 114 + 500) / 1000
   const layer = n => ({ w, h, p: p.map((_, i) => data[i * 4 + n]) })
   const layers = [layer(0), layer(1), layer(2)], corners = whole ? null : known || findPaper(layers) // Colour helps to find the edges.
+  const guess = whole || corners ? null : findPaper(layers, true) // Where he can start from by hand.
   const [red, green = red, blue = red] = cleanPage(colour ? layers : [{ w, h, p }], corners, turns), page = red
   canvas.width = page.w; canvas.height = page.h
   const out = pen.createImageData(page.w, page.h)
   for (let i = 0; i < page.p.length; i++) { out.data[i * 4] = red.p[i]; out.data[i * 4 + 1] = green.p[i]; out.data[i * 4 + 2] = blue.p[i]; out.data[i * 4 + 3] = 255 }
   pen.putImageData(out, 0, 0)
   const view = await jpegOf(canvas, .92)
-  return { view, corners, size: (await drawForPDF({ view }, ...LEVELS[0])).jpeg.length }
+  return { view, corners, guess, size: (await drawForPDF({ view }, ...LEVELS[0])).jpeg.length }
 }
 async function drawForPDF(page, longSide, quality) {
   const { canvas } = await canvasOf(page.view, longSide), { width: w, height: h } = canvas
@@ -107,7 +108,9 @@ $('file').onchange = async () => {
     pages.push(page)
     render()
     $('pages').lastChild.classList.add('fresh')
-    show('good', `Page ${pages.length} is ready`, `${total()} so far. Take the next one, or put them in Gmail.`)
+    $('pages').scrollLeft = 1e6
+    show('good', `Page ${pages.length} is ready`, page.corners ? `${total()} so far. Take the next one, or put them in Gmail.` : 'I could not see the paper’s edges. Tap the page to set them.')
+    if (page.guess) { open = page; look(); $('adjust').click() } // Not sure enough to cut by itself, so he checks.
   } catch { show('bad', 'Please take it again', 'That photo could not be read.') }
   finally { $('file').value = '' }
 }
@@ -152,7 +155,7 @@ $('adjust').onclick = async () => {
   image.src = url
   try { await image.decode() } catch { URL.revokeObjectURL(url); return }
   const w = image.naturalWidth, h = image.naturalHeight, inside = ([x, y]) => [Math.max(0, Math.min(w, x)), Math.max(0, Math.min(h, y))]
-  box = { w, h, c: open.corners ? open.corners.map(inside) : [[0, 0], [w, 0], [w, h], [0, h]] }
+  box = { w, h, c: open.corners || open.guess ? (open.corners || open.guess).map(inside) : [[0, 0], [w, 0], [w, h], [0, h]] }
   $('lines').setAttribute('viewBox', `0 0 ${w} ${h}`)
   $('zoom').style.backgroundImage = `url(${url})`
   $('edges').showModal()

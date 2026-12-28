@@ -7,8 +7,8 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' blob:; connect-src https://gmail.googleapis.com; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#0e1116">
-<link rel="apple-touch-icon" href="icon.png?v=8">
-<link rel="icon" href="icon.png?v=8">
+<link rel="apple-touch-icon" href="icon.png?v=9">
+<link rel="icon" href="icon.png?v=9">
 <title>Scan Papers</title>
 <style>
   :root { color-scheme: dark; --ink: #f4f5f7; --soft: #b6bdc7; --gold: #fac775; --on-gold: #351d00; --glass: #ffffff17; --rim: #ffffff2e;
@@ -51,8 +51,10 @@
   .good #art circle { animation: pop .5s var(--spring); }
   .good #art path { stroke-dasharray: 1; animation: write .45s .15s ease-out backwards; }
 
-  #pages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  #pages button { position: relative; padding: 0; border: 1px solid var(--rim); border-radius: 14px; background: #fff; aspect-ratio: 3/4; overflow: hidden; box-shadow: 0 8px 20px #00000059; }
+  /* One row that slides sideways, so everything else stays on the screen. */
+  #pages { display: flex; gap: 12px; margin: -8px -18px; padding: 8px 18px; overflow-x: auto; scrollbar-width: none; }
+  #pages:empty { display: none; }
+  #pages button { position: relative; flex: none; height: clamp(104px, 18dvh, 150px); padding: 0; border: 1px solid var(--rim); border-radius: 14px; background: #fff; aspect-ratio: 3/4; overflow: hidden; box-shadow: 0 8px 20px #00000059; }
   #pages img { width: 100%; height: 100%; object-fit: contain; display: block; }
   #pages span { position: absolute; left: 6px; bottom: 6px; min-width: 32px; padding: 2px 8px; border-radius: 16px; background: var(--gold); color: var(--on-gold); font-size: 17px; font-weight: 700; }
   #pages .fresh { animation: arrive .6s var(--spring); }
@@ -65,8 +67,10 @@
   #camera.first svg { width: 60px; height: 60px; stroke-width: 1.6; }
   .plain { min-height: 60px; font-size: 20px; font-weight: 600; }
   #dock { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 1; display: grid; gap: 10px; }
-  #dock.glass { padding: 10px; border-radius: 34px; }
-  #dock.glass .button { min-height: 64px; }
+  #dock.glass { grid-template-columns: 1fr 1fr; padding: 10px; border-radius: 34px; }
+  #dock.glass .button { flex-direction: column; gap: 4px; min-height: 88px; padding: 8px 6px; font-size: 18px; }
+  body:not(:has(.first)) #big { font-size: 28px; }
+  body:not(:has(.first)) #message { min-height: 0; gap: 4px; font-size: 19px; }
 
   /* Every button answers the finger: it dips, light spreads from the touch, and its icon moves. */
   button, .button, fieldset label { touch-action: manipulation; transition: transform .35s var(--spring), opacity .2s; }
@@ -103,7 +107,7 @@
   fieldset label:has(:checked) { color: var(--ink); }
   fieldset svg.icon { width: 24px; height: 24px; }
   #name { font-size: 18px; font-weight: 600; }
-  #subject { position: static; opacity: 1; display: block; width: 100%; height: 58px; margin-top: 6px; padding: 0 16px; border: 1px solid #ffffff73; border-radius: 18px; background: #00000059; color: inherit; font: 21px var(--font); }
+  #subject { position: static; opacity: 1; display: block; width: 100%; height: 52px; margin-top: 4px; padding: 0 16px; border: 1px solid #ffffff73; border-radius: 18px; background: #00000059; color: inherit; font: 21px var(--font); }
   #subject::placeholder { color: var(--soft); opacity: 1; }
   .busy .button, .busy #pages, .busy #choices, .busy #other, .busy #clear { opacity: .4; pointer-events: none; }
   .busy #camera.first { opacity: 1; filter: brightness(.45); } /* Solid, as words may be behind it. */
@@ -115,22 +119,22 @@
   #other { border: 0; background: none; font: inherit; text-decoration: underline; padding: 8px; }
 
   /* Glass sheets that slide up from the bottom. */
-  dialog { width: min(544px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 16px - env(safe-area-inset-top)); margin: auto auto calc(8px + env(safe-area-inset-bottom)); border: 1px solid var(--rim); border-radius: 34px; padding: 16px;
+  dialog { width: min(544px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); margin: auto auto calc(8px + env(safe-area-inset-bottom)); border: 1px solid var(--rim); border-radius: 34px; padding: 16px;
     background: #1d232cd1; color: var(--ink); box-shadow: inset 0 1px 0 #ffffff38, 0 20px 60px #000000a6; -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
     transform: translateY(110%); transition: transform .42s cubic-bezier(.3, 1.1, .4, 1), overlay .42s allow-discrete, display .42s allow-discrete; }
   dialog[open] { transform: none; }
   @starting-style { dialog[open] { transform: translateY(110%); } }
   dialog::backdrop { background: #05070a99; }
-  dialog img { display: block; width: 100%; max-height: 52dvh; object-fit: contain; border-radius: 16px; margin-bottom: 14px; }
+  dialog img { display: block; width: 100%; max-height: calc(100dvh - 300px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); object-fit: contain; border-radius: 16px; margin-bottom: 14px; }
   dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   dialog .plain { box-shadow: inset 0 1px 0 #ffffff2e; }
-  dialog div .button { padding: 6px 8px; gap: 8px; }
+  dialog div .button { padding: 6px 8px; gap: 8px; font-size: 18px; }
   dialog svg.icon { width: 26px; height: 26px; }
   #remove { color: #ff9d92; }
   #adjust { margin-bottom: 10px; }
   #edges h2 { margin: 0 0 4px; font-size: 21px; }
   #edges #stage { position: relative; display: block; width: fit-content; margin: 0 auto; padding: 18px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  #edges img { width: auto; max-width: 100%; max-height: 56dvh; margin: 0; border-radius: 0; pointer-events: none; }
+  #edges img { width: auto; max-width: 100%; max-height: calc(100dvh - 290px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); margin: 0; border-radius: 0; pointer-events: none; }
   #lines { position: absolute; left: 18px; top: 18px; width: calc(100% - 36px); height: calc(100% - 36px); overflow: visible; }
   #shade { fill: #0e1116a6; }
   #sheet { fill: none; stroke: var(--gold); stroke-width: 3px; vector-effect: non-scaling-stroke; }
@@ -143,9 +147,11 @@
   #where h2 { margin: 6px 0 14px; font-size: 26px; }
   #where p { margin: 20px 0 12px; font-size: 18px; color: var(--soft); }
   #where div { grid-template-columns: minmax(0, 1fr); margin-bottom: 16px; }
+  #drafts { max-height: calc(100dvh - 330px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; border-radius: 20px; }
   #drafts button { min-height: 76px; padding: 12px 16px; border-radius: 20px; box-shadow: inset 0 1px 0 #ffffff2e; font: inherit; text-align: left; overflow-wrap: anywhere; }
   #drafts b, #drafts span { display: block; }
   #drafts span { font-size: 16px; color: var(--soft); }
+  @media (max-height: 740px) { body:not(:has(.first)) #art { display: none !important; } } /* Room for the buttons. */
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; } }
   @media (prefers-reduced-transparency: reduce) { :root { --glass: #2a313b; } dialog { background: #1d232c; } }
@@ -205,7 +211,7 @@
   <div id="drafts"></div>
   <button class="button plain" id="cancel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="shake" d="M6 6l12 12M18 6 6 18"/></svg>Not now</button>
 </dialog>
-<script src="scan.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="scan.js?v=9"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
