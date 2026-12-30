@@ -1,4 +1,4 @@
-const VERSION = 10 // Raise it with every change, here and in all ?v= numbers in scan.html.
+const VERSION = 11 // Raise it with every change, here and in all ?v= numbers in scan.html.
 const CLIENT = '774910381389-hopqge42nothj4kbrjr5oobkhglha6kq.apps.googleusercontent.com'
 const SCOPE = 'https://www.googleapis.com/auth/gmail.compose'
 const GMAIL = 'https://gmail.googleapis.com/'
@@ -53,9 +53,10 @@ async function clean(photo, whole, turns, colour, known) {
   const p = new Uint8Array(w * h)
   for (let i = 0; i < p.length; i++) p[i] = (data[i * 4] * 299 + data[i * 4 + 1] * 587 + data[i * 4 + 2] * 114 + 500) / 1000
   const layer = n => ({ w, h, p: p.map((_, i) => data[i * 4 + n]) })
-  const layers = [layer(0), layer(1), layer(2)], corners = whole ? null : known || findPaper(layers) // Colour helps to find the edges.
-  const guess = whole || corners ? null : findPaper(layers, true) // Where he can start from by hand.
-  const [red, green = red, blue = red] = cleanPage(colour ? layers : [{ w, h, p }], corners, turns), page = red
+  const layers = [layer(0), layer(1), layer(2)], rough = whole ? null : known || findPaper(layers) // Colour helps to find the edges.
+  const { corners, bends } = rough ? tighten(layers, rough) : { corners: null }
+  const maybe = whole || corners ? null : findPaper(layers, true), guess = maybe && tighten(layers, maybe).corners // Where he can start from by hand.
+  const [red, green = red, blue = red] = cleanPage(colour ? layers : [{ w, h, p }], corners, turns, bends), page = red
   canvas.width = page.w; canvas.height = page.h
   const out = pen.createImageData(page.w, page.h)
   for (let i = 0; i < page.p.length; i++) { out.data[i * 4] = red.p[i]; out.data[i * 4 + 1] = green.p[i]; out.data[i * 4 + 2] = blue.p[i]; out.data[i * 4 + 3] = 255 }

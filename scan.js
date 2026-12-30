@@ -1,5 +1,5 @@
 // Page cleaning and PDF writing. The same steps as scan.go and pdf.go, checked against them by TestPhoneMatches,
-// except findPaper, which is newer and better than the one in scan.go.
+// except findPaper, tighten, which is newer and better than the one in scan.go.
 // A page is { w, h, p }: width, height and one grey byte per pixel.
 const LEVELS = [[2340, .6], [2340, .45], [1900, .45], [1650, .38]]
 const TARGET = 8e6, LIMIT = 18e6
@@ -8,9 +8,9 @@ const grey = (w, h) => ({ w, h, p: new Uint8Array(w * h) })
 
 // Cuts out the paper at these corners (null keeps the whole photo). Each of the layers (one grey, or red, green and
 // blue) is cleaned the same way, which also takes the yellow of a lamp out of a colour page.
-function cleanPage(layers, corners, turns) {
+function cleanPage(layers, corners, turns, bends) {
   return layers.map(layer => {
-    let page = whiten(shrink(corners ? flatten(layer, corners) : layer, LEVELS[0][0]))
+    let page = whiten(shrink(corners ? flatten(layer, corners, bends) : layer, LEVELS[0][0]))
     for (let i = 0; i < turns % 4; i++) page = turnRight(page)
     return page
   })
@@ -118,17 +118,19 @@ function findPaper(layers, guess = false) {
   // Is there one even colour past just one side, unlike the desk past the others? It may be the page's own dark top.
   // If only one of its sides could be followed, it is safer to ask than to cut.
   function letterhead({ lines, c }) {
-    const past = lines.map((l, i) => {
-      const [ax, ay] = c[i], [bx, by] = c[(i + 1) % 4], dx = Math.cos(l.a * turn) * 9, dy = Math.sin(l.a * turn) * 9
-      return small.map(({ p }) => [.2, .35, .5, .65, .8].map(t => at(p, ax + (bx - ax) * t - dx, ay + (by - ay) * t - dy)).sort((a, b) => a - b)[2])
-    })
     return lines.some((l, i) => {
-      if (l.frame || !oneColour(l, c[i], c[(i + 1) % 4])) return false
-      const others = past.filter((_, j) => j !== i && !lines[j].frame)
-      if (others.length < 2 || !others.every(o => Math.max(...o.map((v, n) => Math.abs(v - past[i][n]))) > 15)) return false
+      if (l.frame || !oneColour(l, c[i], c[(i + 1) % 4]) || !strange({ lines, c }, i)) return false
       const on = [runsOn(lines[(i + 3) % 4], c[i], c[(i + 3) % 4]), runsOn(lines[(i + 1) % 4], c[(i + 1) % 4], c[(i + 2) % 4])]
       return Math.max(...on) > 0 && Math.min(...on) === 0 // Only one side could be followed.
     })
+  }
+  // Is what lies just past this side unlike the desk past the others?
+  function strange({ lines, c }, i) {
+    const past = lines.map((l, i) => {
+      const [ax, ay] = c[i], [bx, by] = c[(i + 1) % 4], dx = Math.cos(l.a * turn) * 9, dy = Math.sin(l.a * turn) * 9
+      return small.map(({ p }) => [.2, .35, .5, .65, .8].map(t => at(p, ax + (bx - ax) * t - dx, ay + (by - ay) * t - dy)).sort((a, b) => a - b)[2])
+    }), others = past.filter((_, j) => j !== i && !lines[j].frame)
+    return others.length > 1 && others.every(o => Math.max(...o.map((v, n) => Math.abs(v - past[i][n]))) > 15)
   }
   // Is it one even colour just past this side?
   function oneColour({ a }, [ax, ay], [bx, by]) {
@@ -163,6 +165,10 @@ function findPaper(layers, guess = false) {
   function goesOn({ a, frame }, [x, y], [fx, fy]) {
     if (frame) return 0
     const c = Math.cos(a * turn), s = Math.sin(a * turn), long = Math.hypot(x - fx, y - fy), dx = (x - fx) / long, dy = (y - fy) / long
+    const firm = Array.from({ length: 19 }, (_, n) => { // How strong the side itself is. Wood grain is weaker.
+      const u = fx + (x - fx) * (n + 1) / 20, v = fy + (y - fy) * (n + 1) / 20
+      return Math.max(...[-2, -1, 0, 1, 2].map(e => { const a = Math.round(u + c * e), b = Math.round(v + s * e); return a < 0 || b < 0 || a >= w || b >= h ? 0 : strong[b * w + a] }))
+    }).sort((a, b) => a - b)[9] * .4
     let seen = 0, all = 0
     for (let d = 8; d < 8 + Math.max(20, long * .15); d += 2) {
       const u = x + dx * d, v = y + dy * d
@@ -170,7 +176,7 @@ function findPaper(layers, guess = false) {
       all++
       for (let e = -4; e <= 4; e++) {
         const i = Math.round(v + s * e) * w + Math.round(u + c * e)
-        if (way[i] >= 0 && apart(way[i], a) < 15) { seen++; break }
+        if (way[i] >= 0 && strong[i] > firm && apart(way[i], a) < 15) { seen++; break }
       }
     }
     return all > 5 ? seen / all : 0
@@ -185,8 +191,10 @@ function findPaper(layers, guess = false) {
       if (c.some(([x, y]) => x < -.08 * w || y < -.08 * h || x > 1.08 * w || y > 1.08 * h)) continue
       if (c.some(([x, y], i) => { const [u, v] = c[(i + 1) % 4], [m, n] = c[(i + 2) % 4]; return (u - x) * (n - v) - (v - y) * (m - u) <= 0 })) continue
       const area = c.reduce((sum, [x, y], i) => { const [u, v] = c[(i + 1) % 4]; return sum + x * v - u * y }, 0) / 2 / w / h
-      if (area < .06) continue
-      const lines = [top, right, bottom, left], seen = lines.map((l, i) => look(l, c[i], c[(i + 1) % 4]))
+      if (area < .06 || !likeSheet(c)) continue
+      const lines = [top, right, bottom, left], mx = c.reduce((sum, p) => sum + p[0], 0) / 4, my = c.reduce((sum, p) => sum + p[1], 0) / 4
+      if (lines.some(l => mx * Math.cos(l.a * turn) + my * Math.sin(l.a * turn) < l.r)) continue // Inside out: a dark picture on a page.
+      const seen = lines.map((l, i) => look(l, c[i], c[(i + 1) % 4]))
       if (seen.some((s, i) => !lines[i].frame && s.sure < (lines.some(l => l.frame) ? .8 : .55))) continue
       const more = lines.map((l, i) => l.frame ? 0 : Math.min(goesOn(lines[(i + 3) % 4], c[i], c[(i + 3) % 4]), goesOn(lines[(i + 1) % 4], c[(i + 1) % 4], c[(i + 2) % 4])))
       found.push({ lines, seen, c, score: seen.reduce((sum, s) => sum + s.sure, 0) / 4 + area * .25 - Math.max(...more) * .5 })
@@ -208,12 +216,13 @@ function findPaper(layers, guess = false) {
   }
   return sheet && sheet.score > 3.2 && !letterhead(sheet) ? finish(sheet) : null
 
-  // A small border all round, so no edge of the paper is ever lost.
+  // A small border all round, for tighten to look in.
   function finish({ lines, seen, c }) {
     const past = (before, after, l, here, next, i) => {
       const one = runsOn(before, here, c[(i + 3) % 4]), other = runsOn(after, next, c[(i + 2) % 4])
-      // A dark top is only believed when it is one even colour and both of its sides run on.
-      return oneColour(l, here, next) ? Math.min(one, other) : 0
+      // A dark top is only believed when it is one even colour, unlike the desk, and both of its sides run on.
+      if (!one || !other || !strange({ lines, c }, i) || !oneColour(l, here, next)) return 0
+      return Math.min(one, other)
     }
     const moved = lines.map((l, i) => {
     if (l.frame) return l
@@ -222,6 +231,74 @@ function findPaper(layers, guess = false) {
   })
   return [[3, 0], [0, 1], [1, 2], [2, 3]].map(([i, j]) => cross(moved[i], moved[j]).map(v => (v + .5) * scale)) }
 }
+
+// A closer look around corners that are nearly right: { corners, bends } right along the paper's edge. Each side is a
+// line that may curve, as paper does. A side that cannot be seen well stays where it was.
+function tighten(layers, corners) {
+  const small = layers.map(layer => shrink(layer, 1200)), { w, h } = small[0], scale = layers[0].w / w, long = Math.max(w, h)
+  const c = corners.map(p => p.map(v => v / scale)), out = Math.round(long * .012), reach = Math.round(long * .06), N = 60, wide = out + reach + 1
+  const tone = (x, y) => { const i = Math.round(y) * w + Math.round(x); return x < 0 || y < 0 || x > w - 1 || y > h - 1 ? null : small.map(({ p }) => p[i]) }
+  const middle = list => list.sort((a, b) => a - b)[list.length >> 1]
+  const sides = c.map(([x, y], i) => {
+    const [u, v] = c[(i + 1) % 4], size = Math.hypot(u - x, v - y), nx = (y - v) / size, ny = (u - x) / size // Inwards.
+    const step = new Float32Array(N * wide), soft = new Float32Array(N * wide)
+    let all = 0
+    for (let n = 0; n < N; n++) {
+      const t = (n + .5) / N, px = x + (u - x) * t, py = y + (v - y) * t, p = Array.from({ length: wide + 6 }, (_, k) => {
+        const v = tone(px + nx * (k - 3 - out), py + ny * (k - 3 - out))
+        return v ? v.reduce((a, b) => a + b) / v.length : NaN // All colours together: the pattern of a cloth shows less.
+      })
+      let any = false
+      for (let k = 0; k < wide; k++) {
+        const g = (p[k + 4] + p[k + 5] + p[k + 6] - p[k] - p[k + 1] - p[k + 2]) / 3 // Darker outside, lighter inside.
+        if (g === g) any = true
+        if (g > 6) step[n * wide + k] = Math.min(g, 30)
+      }
+      for (let k = 0; k < wide; k++) soft[n * wide + k] = Math.max(step[n * wide + k], k ? step[n * wide + k - 1] : 0, k < wide - 1 ? step[n * wide + k + 1] : 0)
+      if (any) all++
+    }
+    if (all < N * .6) return null // Off the photo.
+    const score = (from, to, bend, map, skip) => {
+      let sum = 0
+      for (let n = 0; n < N; n += skip) {
+        const t = (n + .5) / N, k = Math.round(from + (to - from) * t - bend * 4 * t * (1 - t))
+        if (k >= 0 && k < wide) sum += map[n * wide + k]
+      }
+      return sum * skip
+    }
+    const tried = []
+    for (let from = 0; from < wide; from += 3) for (let to = 0; to < wide; to += 3) for (let bend = -reach * .8; bend <= reach * .8; bend += 3) tried.push({ from, to, bend, score: score(from, to, bend, soft, 3) })
+    const most = tried.reduce((m, l) => Math.max(m, l.score), 0)
+    if (most < all * 3) return null
+    // The outermost good line is the paper. Lines further in are printed on it.
+    const depth = l => (l.from + l.to) / 2 - l.bend * .67, near = tried.filter(l => l.score > most * .8), edge = near.reduce((m, l) => Math.min(m, depth(l)), 1e9)
+    const rough = near.filter(l => depth(l) < edge + 8).reduce((a, b) => b.score > a.score ? b : a)
+    let line = null
+    for (let from = rough.from - 3; from <= rough.from + 3; from++) for (let to = rough.to - 3; to <= rough.to + 3; to++) for (let bend = rough.bend - 3; bend <= rough.bend + 3; bend++) {
+      const now = score(from, to, bend, step, 1)
+      if (!line || now > line.score) line = { from, to, bend, score: now }
+    }
+    // The colour just outside.
+    const past = [.2, .35, .5, .65, .8].map(t => { const k = line.from + (line.to - line.from) * t - line.bend * 4 * t * (1 - t) - out - 12; return tone(x + (u - x) * t + nx * k, y + (v - y) * t + ny * k) }).filter(v => v)
+    return { nx, ny, from: line.from - out, to: line.to - out, bend: line.bend, deep: depth(line) - out, past: past.length > 2 && small.map((_, n) => middle(past.map(v => v[n]))), even: past.filter(v => small.every((_, n) => Math.abs(v[n] - past[past.length >> 1][n]) < 20)).length > 3 }
+  })
+  // Far in, and what lies outside is one colour, unlike the desk past the other sides: that is the page's own dark top, so it stays.
+  sides.forEach((s, i) => {
+    const others = sides.filter((o, j) => o && o.past && j !== i)
+    if (s && s.past && s.even && s.deep > long * .02 && others.length > 1 && others.every(o => Math.max(...o.past.map((v, n) => Math.abs(v - s.past[n]))) > 25)) s.stay = true
+  })
+  const hair = long * .0025 // About half a millimetre inside the edge, so no line of desk shows.
+  const lines = c.map(([x, y], i) => {
+    const s = sides[i], [u, v] = c[(i + 1) % 4]
+    return s && !s.stay ? [x + s.nx * (s.from + hair), y + s.ny * (s.from + hair), u + s.nx * (s.to + hair), v + s.ny * (s.to + hair)] : [x, y, u, v]
+  })
+  const cross = ([a, b, d, e], [m, n, p, q]) => {
+    const z = (a - d) * (n - q) - (b - e) * (m - p), k = a * e - b * d, l = m * q - n * p
+    return [(k * (m - p) - (a - d) * l) / z, (k * (n - q) - (b - e) * l) / z]
+  }
+  return { corners: lines.map((l, i) => cross(lines[(i + 3) % 4], l).map(v => v * scale)), bends: sides.map(s => s && !s.stay ? s.bend * scale : 0) }
+}
+
 // Finds the sheet as one pale, even patch in the middle of the photo. It tries many ways to tell the patch from the
 // desk, puts a four-sided shape around each, and gives the shape that fits best: { lines, seen, c, score }, or null.
 function findSheet(photo) {
@@ -266,7 +343,7 @@ function findSheet(photo) {
     const c = fourSides(outline(dots), area)
     if (!c) continue
     const share = area(c) / size, fill = Math.min(1, filled / area(c))
-    if (share < .12 || share > 1.02 || fill < .8) continue
+    if (share < .12 || share > 1.02 || fill < .8 || !likeSheet(c)) continue
     // Each side should have something darker beyond it.
     const sides = c.map(([x, y], i) => {
       const [u, v] = c[(i + 1) % 4], long = Math.hypot(u - x, v - y), nx = (y - v) / long, ny = (u - x) / long
@@ -290,6 +367,12 @@ function findSheet(photo) {
   const again = f => found.filter(g => g.c.every(([x, y], i) => Math.hypot(x - f.c[i][0], y - f.c[i][1]) < w * .035)).length
   const best = found.map(f => ({ ...f, score: f.score + Math.min(again(f), 8) * .04 })).sort((a, b) => b.score - a.score)[0]
   return best ? { ...best, c: best.c.map(p => p.map(v => (v + .5) * scale - .5)) } : null
+}
+
+// A sheet seen at a slant is still about as wide at one end as at the other.
+function likeSheet(c) {
+  const [a, b, d, e] = c.map(([x, y], i) => Math.hypot(c[(i + 1) % 4][0] - x, c[(i + 1) % 4][1] - y))
+  return Math.min(a / d, d / a, b / e, e / b) > .4
 }
 
 // The dots of the biggest joined-up patch that reaches the middle of the photo.
@@ -351,20 +434,25 @@ function fourSides(c, area) {
   return [...c.slice(first), ...c.slice(0, first)]
 }
 
-// Looks at the sheet straight from above.
-function flatten(src, [[x0, y0], [x1, y1], [x2, y2], [x3, y3]]) {
+// Looks at the sheet straight from above. The bends say how far the middle of each side curves out.
+function flatten(src, [[x0, y0], [x1, y1], [x2, y2], [x3, y3]], bends = [0, 0, 0, 0]) {
   const w = Math.trunc(Math.max(Math.hypot(x0 - x1, y0 - y1), Math.hypot(x3 - x2, y3 - y2)))
   const h = Math.trunc(Math.max(Math.hypot(x1 - x2, y1 - y2), Math.hypot(x0 - x3, y0 - y3)))
   const sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3
   const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, det = dx1 * dy2 - dx2 * dy1
   const g = (sx * dy2 - dx2 * sy) / det, k = (dx1 * sy - sx * dy1) / det
   const a = x1 - x0 + g * x1, b = x3 - x0 + k * x3, d = y1 - y0 + g * y1, e = y3 - y0 + k * y3
-  const out = grey(w, h)
+  const out = grey(w, h), [top, right, bottom, left] = bends.map((bend, i) => {
+    const [[m, n], [p, q]] = [[[x0, y0], [x1, y1]], [[x1, y1], [x2, y2]], [[x2, y2], [x3, y3]], [[x3, y3], [x0, y0]]][i], long = Math.hypot(p - m, q - n)
+    return [(q - n) / long * bend * 4, (m - p) / long * bend * 4]
+  })
   for (let y = 0, i = 0; y < h; y++) {
     const v = (y + .5) / h
     for (let x = 0; x < w; x++, i++) {
       const u = (x + .5) / w, z = g * u + k * v + 1
-      out.p[i] = sample(src, (a * u + b * v + x0) / z - .5, (d * u + e * v + y0) / z - .5)
+      const s = u * (1 - u) * (1 - v), t = u * (1 - u) * v, l = v * (1 - v) * (1 - u), m = v * (1 - v) * u
+      out.p[i] = sample(src, (a * u + b * v + x0) / z - .5 + top[0] * s + bottom[0] * t + left[0] * l + right[0] * m,
+        (d * u + e * v + y0) / z - .5 + top[1] * s + bottom[1] * t + left[1] * l + right[1] * m)
     }
   }
   return out
@@ -549,4 +637,4 @@ function addToMessage(raw, subject, pdf) {
   bytes.subarray(from), '\r\n' + pdfPart(edge, subject, pdf), `--${edge}--\r\n`]
 }
 
-if (typeof module !== 'undefined') module.exports = { cleanPage, findPaper, writePDF, buildPDF, draftMessage, addToMessage, fileName }
+if (typeof module !== 'undefined') module.exports = { cleanPage, findPaper, tighten, writePDF, buildPDF, draftMessage, addToMessage, fileName }
